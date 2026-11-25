@@ -2,12 +2,12 @@ import { ItemView } from "obsidian";
 import type { WorkspaceLeaf } from "obsidian";
 import { actionButton, BranchSearch } from "./branch-dialogs.ts";
 import { visiblePages } from "./branches.ts";
-import { usageSettings } from "./chatgpt.ts";
 import type { Anchor } from "./domain.ts";
 import { t } from "./i18n.ts";
 import type Dendrite from "./main.ts";
 import { Transcript } from "./transcript.ts";
-import { UsageBar } from "./usage-view.ts";
+import { iconButton, menuButton, workspaceHeader } from "./ui.ts";
+import type { MenuAction } from "./ui.ts";
 
 export const viewType = "dendrite-chat";
 
@@ -24,7 +24,8 @@ export class ChatView extends ItemView {
   private stackKey = "";
   private narrow = true;
   private mounted = false;
-  private usage?: UsageBar;
+  private detachUsage?: () => void;
+  private menuLifetime?: AbortController;
 
   constructor(leaf: WorkspaceLeaf, private readonly plugin: Dendrite) { super(leaf); }
 
@@ -39,25 +40,24 @@ export class ChatView extends ItemView {
     const root = this.contentEl;
     root.empty();
     if (!this.plugin.claimBook(this)) {
-      actionButton(root, t("book"), () => { void this.plugin.openChat(); });
+      iconButton(root, "message-square", t("book"), () => { void this.plugin.openChat(); }, { text: true });
       return;
     }
     this.mounted = true;
-    root.addClass("dendrite");
-    this.providerBar = root.createDiv("dendrite-controls");
-    this.toolbar = root.createDiv("dendrite-controls");
-    actionButton(this.toolbar, t("searchBranches"), () => {
+    this.menuLifetime = new AbortController();
+    root.addClass("dendrite", "dendrite-chat-view");
+    this.toolbar = workspaceHeader(root, this.plugin, "chat");
+    iconButton(this.toolbar, "search", t("searchBranches"), () => {
       const controller = this.plugin.controller;
       if (controller) this.plugin.showModal(new BranchSearch(this.app, controller, branch => { void this.plugin.openChat(branch); }));
     });
-    actionButton(this.toolbar, t("graph"), () => { void this.plugin.openGraph(); });
-    actionButton(this.toolbar, t("memory"), () => { void this.plugin.openMemory(); });
-    this.storage = root.createDiv();
+    this.providerBar = this.toolbar.createDiv("dendrite-provider");
+    this.storage = root.createDiv("dendrite-storage-status");
     this.storage.setAttribute("role", "status");
     const book = root.createDiv("dendrite-book");
     this.stack = book.createEl("nav", { cls: "dendrite-stack", attr: { "aria-label": t("branchStack") } });
     this.pages = book.createDiv("dendrite-pages");
-    this.usage = this.addChild(new UsageBar(root.createDiv(), this.plugin));
+    this.detachUsage = this.plugin.attachUsage(this.leaf, root.createDiv("dendrite-usage-slot"));
     this.providerKey = "";
     this.stackKey = "";
     this.narrow = root.getBoundingClientRect().width < 760;
@@ -77,7 +77,8 @@ export class ChatView extends ItemView {
     this.mounted = false;
     this.observer?.disconnect();
     this.unsubscribe?.();
-    if (this.usage) this.removeChild(this.usage);
+    this.menuLifetime?.abort();
+    this.detachUsage?.();
     for (const transcript of this.transcripts.values()) this.removeChild(transcript);
     this.transcripts.clear();
     this.plugin.releaseBook(this);
@@ -88,37 +89,34 @@ export class ChatView extends ItemView {
   focusBranch(id: string, anchor?: Anchor) { this.transcripts.get(id)?.focusMessage(anchor); }
 
   private updateProvider(busy: boolean) {
-    const { provider, models, model, auth, connection } = this.plugin;
-    const key = JSON.stringify([provider.id, models, model, auth.account, auth.saved, !!connection, busy]);
+    const { provider, models, auth, connection } = this.plugin;
+    const key = JSON.stringify([provider.id, auth.account, auth.saved, !!connection, busy, models.length]);
     if (key === this.providerKey) return;
     this.providerKey = key;
     const bar = this.providerBar;
     bar.empty();
-    if (provider.id === "chatgpt") {
-      bar.createSpan({ text: auth.account ? t("plan") + " · " + auth.account : t("auth") });
-      if (auth.account && models.length && provider.capabilities().modelSelection) {
-        const select = bar.createEl("select", { attr: { "aria-label": t("model") } });
-        for (const item of models) select.createEl("option", { value: item.id, text: item.label });
-        select.value = model;
-        select.disabled = busy || !!connection;
-        select.addEventListener("change", () => { this.plugin.model = select.value; });
-      }
-      bar.createEl("a", { text: t("manage"), href: usageSettings,
-        attr: { target: "_blank", rel: "noopener noreferrer" } });
-      actionButton(bar, t("signOut"), () => { void this.plugin.disconnect(); }).disabled = busy || !!connection;
-      if (auth.account && models.length) bar.createEl("small", { text: t("planHint") });
-    } else {
-      bar.createSpan({ text: t("mock"), attr: { title: t("mockHint") } });
-    }
     if (connection) {
       if (!auth.account) bar.createSpan({ text: t("browse") });
-      actionButton(bar, t("cancelSignIn"), () => connection.abort());
-    } else if (!models.length) {
-      actionButton(bar, t("signIn"), () => { void this.plugin.connect(); }).disabled = busy;
+      iconButton(bar, "x", t("cancelSignIn"), () => connection.abort());
+    }
+    const actions: MenuAction[] = [];
+    if (provider.id === "chatgpt") {
+      actions.push(
+        { icon: "external-link", label: t("manage"), description: t("manageHint"), run: () => this.plugin.openUsageSettings() },
+        { icon: "log-out", label: t("signOut"), description: t("signOutHint"), run: () => { void this.plugin.disconnect(); }, disabled: busy || !!connection },
+      );
+    }
+    if (!models.length && !connection) {
+      actions.push({ icon: "log-in", label: t("signIn"), description: t("signInHint"), run: () => { void this.plugin.connect(); }, disabled: busy });
       if (auth.saved && !auth.account) {
-        actionButton(bar, t("differentAccount"), () => { void this.plugin.connect(true); }).disabled = busy;
+        actions.push({ icon: "user-round-plus", label: t("differentAccount"), description: t("differentAccountHint"),
+          run: () => { void this.plugin.connect(true); }, disabled: busy });
       }
     }
+    if (actions.length) menuButton(bar, provider.id === "mock" ? "flask-conical" : "user-round",
+      provider.id === "mock" ? "Mock" : auth.account ? "ChatGPT" : t("auth"), () => actions,
+      { text: true, cls: "dendrite-provider-chip", signal: this.menuLifetime?.signal });
+    if (provider.id === "chatgpt" && auth.account && models.length) bar.createEl("small", { text: t("plan"), cls: "dendrite-plan-label" });
   }
 
   private update() {
@@ -134,6 +132,7 @@ export class ChatView extends ItemView {
       }
     }
     this.toolbar.hidden = !controller;
+    this.contentEl.classList.toggle("is-narrow", this.narrow);
     if (!controller) return;
     const activation = controller.chat.ui.activation;
     const visible = visiblePages(activation, this.narrow);
@@ -145,11 +144,10 @@ export class ChatView extends ItemView {
       for (const id of activation.slice(0, activation.length - visible.length)) {
         const branch = controller.branch(id);
         if (!branch) continue;
-        const button = actionButton(this.stack, branch.title, () => {
+        iconButton(this.stack, "git-branch", branch.title, () => {
           controller.activate(branch);
           this.focusBranch(branch.id);
-        });
-        button.title = branch.title;
+        }, { text: true, cls: "dendrite-stack-tab" });
       }
       this.stack.hidden = !this.stack.childElementCount;
       this.stack.scrollLeft = oldLeft;

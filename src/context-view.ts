@@ -1,4 +1,4 @@
-import { Modal, SuggestModal } from "obsidian";
+import { Modal, setIcon, SuggestModal } from "obsidian";
 import { resolveHistory } from "./branches.ts";
 import { actionButton } from "./branch-dialogs.ts";
 import { responsesPayload } from "./chatgpt.ts";
@@ -12,6 +12,7 @@ import type Dendrite from "./main.ts";
 import type { ContextPreview } from "./main.ts";
 import { approvedFolders } from "./memory.ts";
 import { dropdown, lines } from "./memory-view.ts";
+import { iconButton, labelAction } from "./ui.ts";
 
 class PinPicker extends SuggestModal<NotePin> {
   constructor(private readonly plugin: Dendrite, private readonly branch: Branch,
@@ -116,10 +117,32 @@ export class ContextInspector extends Modal {
     const settings = this.branch.context ?? defaultContext;
     this.setTitle(t("contextInspector") + " · " + this.branch.title);
     this.modalEl.addClass("dendrite-inspector-modal");
-    const form = this.contentEl.createEl("form", { cls: "dendrite-dialog" });
+    const cards = this.contentEl.createEl("fieldset", { cls: "dendrite-mode-field" });
+    cards.createEl("legend", { text: t("contextMode") });
+    const grid = cards.createDiv("dendrite-mode-grid");
+    const marks = { full: "layers", smart: "sparkles", minimal: "minus", isolated: "focus", manual: "list-checks" } as const;
+    const descriptions = { full: "fullHint", smart: "smartHint", minimal: "minimalHint", isolated: "isolatedHint", manual: "manualHint" } as const;
+    for (const mode of modes) {
+      const card = grid.createEl("label", { cls: "dendrite-mode-card" });
+      const radio = card.createEl("input", { attr: { type: "radio", name: "dendrite-context-mode", value: mode } });
+      radio.checked = settings.mode === mode;
+      radio.setAttribute("aria-label", t(mode));
+      setIcon(card.createSpan({ cls: "dendrite-mode-icon", attr: { "aria-hidden": "true" } }), marks[mode]);
+      card.createEl("strong", { text: t(mode) });
+      card.createEl("small", { text: t(descriptions[mode]) });
+      radio.addEventListener("change", () => {
+        if (radio.checked) this.setSettings({ ...(this.branch.context ?? defaultContext), mode });
+      });
+    }
+    const pins = this.contentEl.createDiv("dendrite-inspector-pins");
+    iconButton(pins, "paperclip", t("pinNote"), () => this.pickNote(), { text: true });
+    iconButton(pins, "refresh-cw", t("contextRefresh"), () => { void this.refresh(); });
+    this.pins = pins.createDiv("dendrite-pins");
+    this.panel = this.contentEl.createDiv("dendrite-context-panel");
+    const advanced = this.contentEl.createEl("details", { cls: "dendrite-advanced" });
+    advanced.createEl("summary", { text: t("advancedContext") });
+    const form = advanced.createEl("form", { cls: "dendrite-dialog" });
     const fields = form.createDiv("dendrite-context-fields");
-    const mode = dropdown(fields, t("contextMode"), modes.map(value => [value, t(value)] as const));
-    mode.value = settings.mode;
     const records = this.plugin.memory?.records() ?? [];
     const project = dropdown(fields, t("currentProject"), [["", t("noProject")], ...records
       .filter(entry => entry.kind === "project").map(entry => [entry.id, entry.title] as const)]);
@@ -138,16 +161,13 @@ export class ContextInspector extends Modal {
     form.createEl("small", { text: t("contextScopeHint") });
     const actions = form.createDiv("dendrite-controls");
     actions.createEl("button", { text: t("applyContext"), attr: { type: "submit" }, cls: "mod-cta" });
-    actionButton(actions, t("contextRefresh"), () => { void this.refresh(); });
-    actionButton(actions, t("pinNote"), () => this.plugin.showModal(new PinPicker(this.plugin, this.branch, pin => this.addPin(pin))));
-    actionButton(actions, t("summaryEdit"), () => this.plugin.showModal(new SummaryDialog(this.plugin, this.branch, () => { void this.refresh(); })));
+    iconButton(actions, "file-text", t("summaryEdit"), () => this.plugin.showModal(
+      new SummaryDialog(this.plugin, this.branch, () => { void this.refresh(); })), { text: true });
     this.message = form.createEl("small", { attr: { role: "status" } });
-    this.pins = this.contentEl.createDiv("dendrite-controls dendrite-pins");
-    this.panel = this.contentEl.createDiv("dendrite-context-panel");
     form.addEventListener("submit", event => {
       event.preventDefault();
       try {
-        const next = { ...(this.branch.context ?? defaultContext), mode: mode.value,
+        const next = { ...(this.branch.context ?? defaultContext),
           budget: Number(budget.value), reserve: Number(reserve.value), folders: approvedFolders(lines(folders.value)) };
         if (!validContext(next)) throw new Error("Invalid settings");
         controller.setProject(project.value || undefined);
@@ -161,6 +181,10 @@ export class ContextInspector extends Modal {
   }
 
   onClose() { this.closed = true; this.previewId++; this.contentEl.empty(); }
+
+  pickNote() {
+    if (!this.closed) this.plugin.showModal(new PinPicker(this.plugin, this.branch, pin => this.addPin(pin)));
+  }
 
   private addPin(pin: NotePin) {
     const settings = this.branch.context ?? defaultContext;
@@ -188,7 +212,7 @@ export class ContextInspector extends Modal {
         const settings = this.branch.context ?? defaultContext;
         this.setSettings({ ...settings, pins: settings.pins.filter((_, pinIndex) => pinIndex !== index) });
       });
-      button.title = t("removePin") + " · " + current;
+      labelAction(button, t("removePin") + " · " + current);
     }
   }
 
@@ -208,31 +232,29 @@ export class ContextInspector extends Modal {
   private renderParts(preview: ContextPreview) {
     this.panel.empty();
     const { plan, request, provider } = preview;
-    this.panel.createEl("p", { text: t("contextEstimate") + " · " + plan.tokens + " / " + (plan.settings.budget - plan.settings.reserve) });
-    this.panel.createEl("small", { text: t("contextEstimateHint") });
-    if (plan.overflow) this.panel.createEl("p", { text: t("contextOverflow"), cls: "dendrite-context-error" });
-    const payload = this.panel.createEl("details");
-    payload.createEl("summary", { text: t("clientPayload") + " · " + request.model });
-    const wire = provider === "chatgpt" ? responsesPayload(request) : request;
-    payload.createEl("pre", { text: JSON.stringify(wire, null, 2), cls: "dendrite-context-payload" });
-    const send = actionButton(this.panel, t("sendInspected"), () => {
-      send.disabled = true;
-      void this.plugin.send(undefined, this.branch, preview, () => this.close()).then(started => {
-        if (!started && !this.closed) send.disabled = false;
-      });
-    });
-    send.disabled = !plan.prompt || plan.overflow || !this.plugin.canSendBranch(this.branch);
-    const list = this.panel.createEl("details");
-    list.open = true;
-    list.createEl("summary", { text: t("parts") });
+    const budget = this.panel.createDiv("dendrite-budget");
+    const top = budget.createDiv("dendrite-budget-header");
+    top.createEl("strong", { text: t("contextEstimate") });
+    const available = plan.settings.budget - plan.settings.reserve;
+    top.createSpan({ text: plan.tokens.toLocaleString() + " / " + available.toLocaleString() });
+    const meter = budget.createEl("progress", { attr: { max: available, value: Math.min(plan.tokens, available),
+      "aria-label": t("contextEstimate") } });
+    meter.classList.toggle("is-overflow", plan.overflow);
+    budget.createEl("small", { text: t("contextEstimateHint") });
+    if (plan.overflow) budget.createEl("p", { text: t("contextOverflow"), cls: "dendrite-context-error" });
+    const list = this.panel.createEl("section", { cls: "dendrite-part-list" });
+    list.createEl("h3", { text: t("parts") });
     const names = new Map(this.plugin.controller?.chat.branches.map(branch => [branch.id, branch.title]));
     for (const item of plan.parts) {
-      const row = list.createEl("details", { cls: "dendrite-context-part" });
+      const row = list.createDiv("dendrite-context-part");
+      const details = row.createEl("details");
       const label = item.label ? " · " + (names.get(item.label) ?? item.label) : "";
-      row.createEl("summary", { text: t(item.kind) + label + " · " + item.tokens + " · " + t(item.reason) });
+      const heading = details.createEl("summary");
+      heading.createSpan({ text: t(item.kind) + label });
+      heading.createEl("small", { text: item.tokens.toLocaleString() + " · " + t(item.reason) });
       if (!item.required && ["included", "disabled", "budget"].includes(item.reason)) {
-        const label = row.createEl("label", { text: t("included") });
-        const checkbox = label.createEl("input", { attr: { type: "checkbox" } });
+        const checkbox = row.createEl("input", { attr: { type: "checkbox", role: "switch" } });
+        labelAction(checkbox, t("contextPartToggle") + " · " + t(item.kind) + label);
         checkbox.checked = !plan.settings.excluded.includes(item.id);
         checkbox.addEventListener("change", () => {
           const settings = this.branch.context ?? defaultContext;
@@ -241,7 +263,19 @@ export class ContextInspector extends Modal {
         });
       }
       const text = item.instruction ?? item.messages.map(message => message.content).join("\n\n");
-      if (text) row.createEl("pre", { text });
+      if (text) details.createEl("pre", { text });
     }
+    const payload = this.panel.createEl("details", { cls: "dendrite-payload-section" });
+    payload.createEl("summary", { text: t("clientPayload") + " · " + request.model });
+    const wire = provider === "chatgpt" ? responsesPayload(request) : request;
+    payload.createEl("pre", { text: JSON.stringify(wire, null, 2), cls: "dendrite-context-payload" });
+    const footer = this.panel.createDiv("dendrite-inspector-actions");
+    const send = iconButton(footer, "arrow-up", t("sendInspected"), () => {
+      send.disabled = true;
+      void this.plugin.send(undefined, this.branch, preview, () => this.close()).then(started => {
+        if (!started && !this.closed) send.disabled = false;
+      });
+    }, { text: true, cls: "dendrite-primary" });
+    send.disabled = !plan.prompt || plan.overflow || !this.plugin.canSendBranch(this.branch);
   }
 }

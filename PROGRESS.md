@@ -1,6 +1,6 @@
 # Progress
 
-Current milestone: M5 complete. Local release 0.5.0.
+Current milestone: M5 complete. The local 0.5.0 release predates the completed Dendrite UI redesign below.
 
 - M1 chat and M2 branch book, context ancestry, revisions, merge snapshots, archive and JSON Canvas remain available.
 - M3 adds managed Markdown global/project memory and knowledge, a searchable editor, imports, wiki links, provenance, a knowledge graph and a native Bases example.
@@ -15,3 +15,9 @@ Checks on 2026-11-25: `npm run typecheck`, `npm run lint`, `npm test` (35 passed
 Release host check: installed the ZIP in Windows Obsidian Desktop 1.12.7 with an isolated profile and disposable vault. Mock smoke passed for v1 migration, Markdown, page switching, learning and mark-known, request inspection, native Canvas, quota focus, rewrite cancellation, disabling with an open modal and an active stream, and rapid re-enable with a delayed old write. The draft, interrupted status and knowledge survived reload. Repeated page switches measured 2 transcripts and 2 selection listeners on a wide view, 1 and 1 on a narrow view, 0 and 0 after disable. Light/dark themes, reduced motion and Escape were checked on the release build.
 
 Earlier host checks covered knowledge undo, scoped reads, exact dispatch, native Bases, and rewrite retry/approval. The separate live ChatGPT smoke, the minimum supported Obsidian version and other desktop platforms were not tested at release. ChatGPT quota is shown as unknown with a link to the account usage settings.
+
+## Dendrite UI redesign
+
+- Chat opens in the central workspace, with branch tabs, Markdown, an anchored composer and native action menus. Graph and Memory have separate views. The context inspector groups modes, request parts, budget, payload and advanced controls. Chat and Graph share one active usage widget.
+- Verified on Windows Obsidian Desktop 1.12.7 with Mock in an isolated vault. Checked four nested branches, scroll restoration and repeated switches. Wide and narrow layouts kept 2 and 1 transcript DOMs and selection listeners respectively. Disabling the plugin left zero. Also checked Markdown, send/stop, prompt rewrite, context payload, graph actions, memory creation and filters, and unavailable quota.
+- Checks on 2026-11-25: typecheck, lint, all 35 tests, build. Local screenshots are in dist/ui-preview/. Current providers do not expose selectable reasoning effort. The redesign smoke used no live LLM requests.

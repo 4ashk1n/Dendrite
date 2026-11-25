@@ -3,9 +3,11 @@ import type { App } from "obsidian";
 import type { Branch, Message } from "./domain.ts";
 import type { ChatController } from "./controller.ts";
 import { t } from "./i18n.ts";
+import { labelAction } from "./ui.ts";
 
 export function actionButton(container: HTMLElement, text: string, action: () => void) {
   const button = container.createEl("button", { text, attr: { type: "button" } });
+  labelAction(button, text);
   button.addEventListener("click", action);
   return button;
 }

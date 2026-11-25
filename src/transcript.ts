@@ -1,4 +1,4 @@
-import { Component, MarkdownRenderer, Notice } from "obsidian";
+import { Component, MarkdownRenderer, Notice, setIcon } from "obsidian";
 import { lineage } from "./branches.ts";
 import { actionButton, ConfirmArchive, MergeDialog, TextDialog } from "./branch-dialogs.ts";
 import type { ChatController } from "./controller.ts";
@@ -10,6 +10,8 @@ import { ConceptDialog } from "./concepts-view.ts";
 import { ContextInspector } from "./context-view.ts";
 import { defaultContext } from "./context-types.ts";
 import { RewriteDialog } from "./rewrite-view.ts";
+import { iconButton, labelAction, menuButton } from "./ui.ts";
+import type { MenuAction } from "./ui.ts";
 
 type MessageRow = {
   article: HTMLElement;
@@ -21,18 +23,19 @@ type MessageRow = {
   content?: string;
   final?: boolean;
   renderer?: Component;
-  sourceButton?: HTMLButtonElement;
   highlight?: Anchor;
 };
-type ReplyRow = MessageRow & { status: HTMLElement; retry: HTMLButtonElement; regenerate: HTMLButtonElement };
+type ReplyRow = MessageRow & { status: HTMLElement; retry: HTMLButtonElement };
 
 export class Transcript extends Component {
   private readonly header: HTMLElement;
   private readonly list: HTMLElement;
+  private readonly flow: HTMLElement;
+  private readonly empty: HTMLElement;
   private readonly draft: HTMLTextAreaElement;
   private readonly send: HTMLButtonElement;
-  private readonly cancel: HTMLButtonElement;
-  private readonly inspector: HTMLButtonElement;
+  private readonly model: HTMLButtonElement;
+  private readonly tools: HTMLButtonElement;
   private readonly rewrite: HTMLButtonElement;
   private readonly rows = new Map<string, MessageRow>();
   private readonly replies = new Map<string, ReplyRow>();
@@ -67,22 +70,36 @@ export class Transcript extends Component {
     this.header = el.createDiv("dendrite-page-header");
     this.list = el.createDiv("dendrite-transcript");
     this.list.tabIndex = 0;
+    this.empty = this.list.createDiv("dendrite-empty");
+    setIcon(this.empty.createDiv({ cls: "dendrite-empty-mark", attr: { "aria-hidden": "true" } }),
+      branch.parentId ? "git-branch" : "sprout");
+    this.empty.createEl("h2", { text: t(branch.parentId ? "branchWelcome" : "chatWelcome") });
+    this.empty.createEl("p", { text: t(branch.parentId ? "branchWelcomeHint" : "chatWelcomeHint") });
+    this.flow = this.list.createDiv("dendrite-flow");
     const form = el.createEl("form", { cls: "dendrite-composer" });
-    this.draft = form.createEl("textarea", { attr: { rows: "3", placeholder: t("draft"), "aria-label": t("draft") } });
-    const commands = form.createDiv("dendrite-controls");
-    this.send = commands.createEl("button", { text: t("send"), attr: { type: "submit" }, cls: "mod-cta" });
-    this.cancel = actionButton(commands, t("cancel"), () => controller.cancel(branch));
-    this.inspector = actionButton(commands, t("contextInspector"), () => plugin.showModal(new ContextInspector(plugin, branch)));
-    this.rewrite = actionButton(commands, t("rewrite"), () => plugin.showModal(new RewriteDialog(plugin, branch, this.rewrite)));
+    this.draft = form.createEl("textarea", { attr: { rows: "2", placeholder: t("draft"), "aria-label": t("draft") } });
+    const commands = form.createDiv("dendrite-composer-actions");
+    const left = commands.createDiv("dendrite-composer-group");
+    const options = { signal: this.listeners.signal };
+    this.tools = menuButton(left, "plus", t("composerTools"), () => [
+      { icon: "sliders-horizontal", label: t("contextInspector") + " · " + t((branch.context ?? defaultContext).mode),
+        description: t("contextEditHint"), run: () => this.openInspector() },
+      { icon: "paperclip", label: t("pinNote"), description: t("pinHint"), run: () => this.openInspector(true) },
+    ], options);
+    this.rewrite = iconButton(left, "wand-sparkles", t("rewrite"), () => plugin.showModal(new RewriteDialog(plugin, branch, this.rewrite)));
+    this.model = menuButton(left, "chevron-down", t("model"), () => this.modelActions(), { ...options, text: true, cls: "dendrite-model-chip" });
+    this.send = commands.createEl("button", { attr: { type: "submit" }, cls: "dendrite-action dendrite-send" });
 
     const signal = this.listeners.signal;
     form.addEventListener("submit", event => {
       event.preventDefault();
-      void plugin.send(undefined, branch);
+      if (controller.isBusy(branch)) controller.cancel(branch);
+      else void plugin.send(undefined, branch);
     }, { signal });
     this.draft.addEventListener("input", () => controller.setDraft(this.draft.value, branch), { signal });
     this.draft.addEventListener("keydown", event => {
-      if (!event.isComposing && event.key === "Enter" && (event.ctrlKey || event.metaKey) && !this.send.disabled) {
+      if (!event.isComposing && event.key === "Enter" && (event.ctrlKey || event.metaKey)
+        && !this.send.disabled && !controller.isBusy(branch)) {
         event.preventDefault();
         form.requestSubmit();
       }
@@ -98,6 +115,23 @@ export class Transcript extends Component {
       this.list.addEventListener(event, () => { this.restoring = false; }, { signal });
     }
     this.el.doc.addEventListener("selectionchange", () => this.inspectSelection(), { signal });
+  }
+
+  private openInspector(pin = false) {
+    const inspector = new ContextInspector(this.plugin, this.branch);
+    this.plugin.showModal(inspector);
+    if (pin) inspector.pickNote();
+  }
+
+  private modelActions(): MenuAction[] {
+    const { provider, models, model, providerBusy } = this.plugin;
+    const actions: MenuAction[] = provider.capabilities().modelSelection && models.length
+      ? models.map(item => ({ icon: "cpu", label: item.label, description: t("modelChoice"),
+        checked: model === item.id, disabled: providerBusy, run: () => this.plugin.selectModel(item.id) }))
+      : [{ icon: "cpu", label: provider.id === "mock" ? "Mock" : "ChatGPT", description: t(provider.id === "mock" ? "mockHint" : "auth"),
+        disabled: true, run: () => {} }];
+    actions.push({ icon: "brain", label: t("reasoningLevel"), description: t("reasoningUnavailable"), disabled: true, run: () => {} });
+    return actions;
   }
 
   onload() {
@@ -143,12 +177,24 @@ export class Transcript extends Component {
     this.el.classList.toggle("is-archived", branch.archived);
     if (this.draft.value !== branch.draft) this.draft.value = branch.draft;
     this.draft.disabled = branch.archived;
-    this.send.disabled = !branch.draft.trim() || !canSend;
-    this.cancel.disabled = !controller.isBusy(branch);
-    const label = t("contextInspector") + " · " + t((branch.context ?? defaultContext).mode);
-    this.inspector.disabled = branch.archived;
+    const busy = controller.isBusy(branch);
+    this.send.disabled = !busy && (!branch.draft.trim() || !canSend);
+    const state = busy ? "stop" : "send";
+    if (this.send.dataset.state !== state) {
+      this.send.dataset.state = state;
+      this.send.empty();
+      setIcon(this.send, busy ? "square" : "arrow-up");
+      labelAction(this.send, t(busy ? "cancel" : "send"));
+    }
+    this.tools.disabled = branch.archived;
     this.rewrite.disabled = branch.archived || !branch.draft.trim();
-    if (this.inspector.textContent !== label) this.inspector.setText(label);
+    const modelName = this.plugin.provider.id === "mock" ? "Mock" : this.plugin.models.find(item => item.id === this.plugin.model)?.label ?? "ChatGPT";
+    const caption = this.model.querySelector(".dendrite-action-text");
+    if (caption?.textContent !== modelName) {
+      caption?.setText(modelName);
+      labelAction(this.model, t("model") + " · " + modelName);
+    }
+    this.empty.hidden = !!(branch.turns.length || branch.merges.length);
 
     const structure = controller.graphVersion !== this.graphVersion;
     if (structure) {
@@ -172,13 +218,11 @@ export class Transcript extends Component {
     const last = branch.turns.at(-1);
     if (last) this.updateReply(last);
     if (structure) this.updateForks();
-    const canRegenerate = !branch.archived && this.plugin.canSend && controller.hasCapacity;
-    const controls = String(canSend) + String(canRegenerate);
+    const controls = String(canSend);
     if (newTurns || this.controls !== controls) {
       this.controls = controls;
       for (const row of this.replies.values()) {
         row.retry.disabled = !canSend;
-        row.regenerate.disabled = !canRegenerate;
       }
     }
     if (this.restoring || this.autoFollow) this.positionScroll();
@@ -187,103 +231,109 @@ export class Transcript extends Component {
   private updateHeader() {
     const { branch, controller } = this;
     this.header.empty();
-    const crumbs = this.header.createDiv("dendrite-breadcrumb");
+    const heading = this.header.createDiv("dendrite-page-heading");
+    const crumbs = heading.createDiv("dendrite-breadcrumb");
     for (const ancestor of lineage(controller.chat, branch)) {
       if (ancestor !== controller.root) crumbs.createSpan({ text: "›", attr: { "aria-hidden": "true" } });
       if (ancestor === branch) crumbs.createEl("strong", { text: ancestor.title });
       else actionButton(crumbs, ancestor.title, () => { void this.plugin.openChat(ancestor); }).title = ancestor.title;
     }
     this.list.setAttribute("aria-label", branch.title);
-    const actions = this.header.createDiv("dendrite-controls");
+    const actions = heading.createDiv("dendrite-page-actions");
+    const options = { signal: this.listeners.signal };
+    const menu: MenuAction[] = [];
     if (branch.anchor && branch.parentId) {
       const parent = controller.branch(branch.parentId);
-      if (parent) actionButton(actions, t("sourceMessage"), () => { void this.plugin.openChat(parent, branch.anchor); });
+      if (parent) iconButton(actions, "corner-up-left", t("sourceMessage"), () => { void this.plugin.openChat(parent, branch.anchor); });
       if (branch.anchor.quote) {
         const quote = this.header.createEl("blockquote", { text: branch.anchor.quote });
         quote.title = branch.anchor.quote;
       }
     }
     if (branch.archived) {
-      actions.createSpan({ text: t("archived") });
-      actionButton(actions, t("restoreBranch"), () => controller.archive(branch, false));
+      actions.createSpan({ text: t("archived"), cls: "dendrite-state-label" });
+      menuButton(actions, "ellipsis", t("branchTools"), () => [
+        { icon: "archive-restore", label: t("restoreBranch"), description: t("restoreHint"), run: () => controller.archive(branch, false) },
+      ], options);
       return;
     }
     const entry = branch.learning && this.plugin.memory?.byId(branch.learning.conceptId);
     if (entry) {
-      actions.createSpan({ text: entry.title + " · " + t(entry.status) });
-      if (entry.status !== "known") actionButton(actions, t("understood"), () => {
+      actions.createSpan({ text: t(entry.status), cls: "dendrite-state-label", attr: { title: entry.title } });
+      if (entry.status !== "known") iconButton(actions, "check", t("understood"), () => {
         const last = branch.turns.at(-1)?.assistant;
         const source = { branchId: branch.id, ...(last && last.status !== "streaming" ? { messageId: last.id } : {}) };
         void this.plugin.memory?.mark(entry.id, "known", source).catch(() => new Notice(t("memoryFailed")));
-      });
-      if (entry.undo) actionButton(actions, t("undoKnown"), () => {
+      }, { text: true });
+      if (entry.undo) menu.push({ icon: "undo-2", label: t("undoKnown"), description: t("undoKnownHint"), run: () => {
         void this.plugin.memory?.undo(entry.id).catch(() => new Notice(t("memoryFailed")));
-      });
+      } });
     }
-    actionButton(actions, t("renameBranch"), () => this.plugin.showModal(new TextDialog(this.plugin.app,
-      t("renameBranch"), branch.title, value => controller.rename(branch, value))));
-    if (branch !== controller.root) actionButton(actions, t("archiveBranch"), () =>
-      this.plugin.showModal(new ConfirmArchive(this.plugin.app, () => controller.archive(branch, true))));
+    menu.push({ icon: "pencil", label: t("renameBranch"), description: t("renameHint"), run: () => this.plugin.showModal(
+      new TextDialog(this.plugin.app, t("renameBranch"), branch.title, value => controller.rename(branch, value))) });
+    if (branch !== controller.root) menu.push({ icon: "archive", label: t("archiveBranch"), description: t("archiveHint"),
+      run: () => this.plugin.showModal(new ConfirmArchive(this.plugin.app, () => controller.archive(branch, true))) });
+    menuButton(actions, "ellipsis", t("branchTools"), () => menu, options);
   }
 
   private appendMerge(merge: Merge) {
     this.merges.add(merge.id);
-    const card = this.list.createEl("aside", { cls: "dendrite-merge" });
+    const card = this.flow.createEl("aside", { cls: "dendrite-merge" });
     card.createEl("strong", { text: t("mergedContext") + " · " + merge.sourceTitle });
     card.createEl("blockquote", { text: merge.snapshot });
     const source = this.controller.branch(merge.sourceBranchId);
-    if (source) actionButton(card, t("sourceMessage"), () => { void this.plugin.openChat(source, merge.anchor); });
+    if (source) iconButton(card, "corner-up-left", t("sourceMessage"), () => { void this.plugin.openChat(source, merge.anchor); });
   }
 
   private appendTurn(turn: Turn) {
     const { branch, controller } = this;
-    const prompt = this.appendMessage(turn.user, t("user"));
+    const prompt = this.appendMessage(turn.user, t("user"), () => branch.archived ? [] : [
+      { icon: "pencil", label: t("editPrompt"), description: t("editHint"), run: () => this.fork(turn.user.id, { revision: true }) },
+    ]);
     this.renderBody(prompt, true);
-    actionButton(prompt.actions, t("editPrompt"), () => {
-      if (!branch.archived) this.fork(turn.user.id, { revision: true });
-    }).classList.add("dendrite-mutation");
     const answer = turn.assistant;
-    const reply = this.appendMessage(answer, t("assistant") + " · " + (answer.provider === "mock" ? "Mock" : answer.model));
-    const status = reply.article.createEl("small", { attr: { role: "status" } });
-    const retry = actionButton(reply.actions, t("retry"), () => { void this.plugin.send(turn, branch); });
-    const regenerate = actionButton(reply.actions, t("regenerate"), () => {
-      if (branch.archived || !this.plugin.canSend || !controller.hasCapacity) return;
-      const revision = this.fork(turn.user.id, { revision: true });
-      void this.plugin.send(undefined, revision);
-    });
-    const row = Object.assign(reply, { status, retry, regenerate });
-    actionButton(reply.actions, t("checkConcepts"), () => {
-      if (answer.status !== "streaming" && answer.content.trim()) this.plugin.showModal(new ConceptDialog(this.plugin, branch, answer));
-    }).classList.add("dendrite-final-action", "dendrite-mutation");
+    const reply = this.appendMessage(answer, t("assistant") + " · " + (answer.provider === "mock" ? "Mock" : answer.model),
+      () => branch.archived ? [] : [
+        { icon: "rotate-cw", label: t("regenerate"), description: t("regenerateHint"),
+          disabled: !this.plugin.canSend || !controller.hasCapacity, run: () => {
+            if (!this.plugin.canSend || !controller.hasCapacity) return;
+            const revision = this.fork(turn.user.id, { revision: true });
+            void this.plugin.send(undefined, revision);
+          } },
+        { icon: "graduation-cap", label: t("checkConcepts"), description: t("conceptsActionHint"),
+          disabled: !answer.content.trim(), run: () => this.plugin.showModal(new ConceptDialog(this.plugin, branch, answer)) },
+      ]);
+    const status = reply.article.createEl("small", { cls: "dendrite-reply-status", attr: { role: "status" } });
+    const retry = iconButton(reply.actions, "rotate-ccw", t("retry"), () => { void this.plugin.send(turn, branch); });
+    const row = Object.assign(reply, { status, retry });
     this.replies.set(answer.id, row);
     this.updateReply(turn);
   }
 
-  private appendMessage(message: Message, title: string): MessageRow {
-    const article = this.list.createEl("article", { cls: "dendrite-message" });
+  private appendMessage(message: Message, title: string, extra: () => MenuAction[]): MessageRow {
+    const article = this.flow.createEl("article", { cls: "dendrite-message from-" + message.role });
     article.dataset.messageId = message.id;
     article.tabIndex = -1;
-    article.createEl("strong", { text: title });
+    article.createEl("strong", { text: title, cls: "dendrite-sender" });
     const body = article.createDiv("dendrite-markdown");
     const actions = article.createDiv("dendrite-controls dendrite-message-actions");
     const forks = article.createDiv("dendrite-controls dendrite-forks");
     const row: MessageRow = { article, body, actions, forks, message, raw: false };
     this.rows.set(message.id, row);
-    const live = () => message.role === "assistant" && message.status === "streaming";
-    actionButton(actions, t("fork"), () => {
-      if (!live() && !this.branch.archived) this.fork(message.id);
-    }).classList.add("dendrite-final-action", "dendrite-mutation");
-    const source = actionButton(actions, t("sourceText"), () => {
-      row.raw = !row.raw;
-      row.highlight = undefined;
-      this.clearSelection();
-      this.renderBody(row, true);
-    });
-    row.sourceButton = source;
-    source.classList.add("dendrite-final-action");
-    actionButton(actions, t("mergeInto"), () => this.plugin.showModal(
-      new MergeDialog(this.plugin.app, this.controller, this.branch, message, message.content)))
-      .classList.add("dendrite-final-action");
+    iconButton(actions, "git-branch-plus", t("fork"), () => {
+      if (!this.branch.archived && (message.role === "user" || message.status !== "streaming")) this.fork(message.id);
+    }, { cls: "dendrite-final-action dendrite-mutation" });
+    menuButton(actions, "ellipsis", t("messageTools"), () => [
+      ...extra(),
+      { icon: "code-xml", label: t(row.raw ? "renderedText" : "sourceText"), description: t("sourceTextHint"), run: () => {
+        row.raw = !row.raw;
+        row.highlight = undefined;
+        this.clearSelection();
+        this.renderBody(row, true);
+      } },
+      { icon: "git-merge", label: t("mergeInto"), description: t("mergeActionHint"), run: () => this.plugin.showModal(
+        new MergeDialog(this.plugin.app, this.controller, this.branch, message, message.content)) },
+    ], { signal: this.listeners.signal, cls: "dendrite-final-action" });
     return row;
   }
 
@@ -293,10 +343,10 @@ export class Transcript extends Component {
     const final = assistant.status !== "streaming";
     this.renderBody(row, final);
     row.article.classList.toggle("is-streaming", !final);
+    row.status.hidden = assistant.status === "complete";
     const status = t(assistant.error ?? assistant.status);
     if (row.status.textContent !== status) row.status.setText(status);
     row.retry.hidden = !final || assistant.status === "complete";
-    row.regenerate.hidden = !final;
   }
 
   private updateForks() {
@@ -312,11 +362,12 @@ export class Transcript extends Component {
       row.forks.empty();
       const children = bySource.get(id);
       if (!children?.length) continue;
-      row.forks.createEl("small", { text: t("childBranches") + " · " + children.length });
-      for (const branch of children) {
-        const title = branch.title + (branch.archived ? " · " + t("archived") : "");
-        actionButton(row.forks, title, () => { void this.plugin.openChat(branch); }).title = branch.anchor?.quote || title;
-      }
+      const title = t("childBranches") + " · " + children.length;
+      const button = menuButton(row.forks, "git-fork", title, () => children.map(branch => ({
+        icon: branch.archived ? "archive" : "git-branch", label: branch.title,
+        description: branch.anchor?.quote.slice(0, 95) || t("graphOpenHint"), run: () => { void this.plugin.openChat(branch); },
+      })), { signal: this.listeners.signal });
+      button.createSpan({ text: String(children.length), cls: "dendrite-message-count", attr: { "aria-hidden": "true" } });
     }
   }
 
@@ -326,7 +377,7 @@ export class Transcript extends Component {
     if (!force && row.content === content && row.final === mode) return;
     row.content = content;
     row.final = mode;
-    row.sourceButton?.setText(t(row.raw ? "renderedText" : "sourceText"));
+    row.body.classList.toggle("is-plain", !mode);
     if (row.renderer) {
       this.removeChild(row.renderer);
       row.renderer = undefined;

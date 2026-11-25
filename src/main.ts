@@ -6,7 +6,7 @@ import { ChatController } from "./controller.ts";
 import { anchoredMessage, isId, makeAnchor, record } from "./domain.ts";
 import type { Anchor, Branch, Turn } from "./domain.ts";
 import { t } from "./i18n.ts";
-import { ChatGptProvider } from "./chatgpt.ts";
+import { ChatGptProvider, usageSettings } from "./chatgpt.ts";
 import { ChatGptAuth } from "./oauth.ts";
 import { MockProvider, ProviderError } from "./provider.ts";
 import type { Model, Provider } from "./provider.ts";
@@ -25,6 +25,7 @@ import { collectDraft, DraftToolError, rewriteInstruction, rewriteLimits } from 
 import { QuotaMonitor } from "./quota.ts";
 import { estimateInput } from "./usage.ts";
 import type { UsageEvent } from "./usage.ts";
+import { UsageBar } from "./usage-view.ts";
 
 export type ContextPreview = { branchId: string; revision: string; provider: Provider["id"];
   request: Request; plan: PreparedContext };
@@ -56,6 +57,8 @@ export default class Dendrite extends Plugin {
   private auxiliary?: AbortController;
   private auxiliaryDone?: Promise<void>;
   private readonly modals = new Set<Modal>();
+  private readonly usageHosts = new Map<WorkspaceLeaf, HTMLElement>();
+  private usage?: { host: HTMLElement; component: UsageBar };
 
   get provider(): Provider { return this.liveSelected ? this.live : this.mock; }
   get canSend() { return !this.unloaded && !this.connection && !this.auxiliary
@@ -79,6 +82,7 @@ export default class Dendrite extends Plugin {
     this.registerView(viewType, leaf => new ChatView(leaf, this));
     this.registerView(graphViewType, leaf => new GraphView(leaf, this));
     this.registerView(memoryViewType, leaf => new MemoryView(leaf, this));
+    this.registerEvent(this.app.workspace.on("active-leaf-change", () => this.syncUsage()));
     this.addCommand({ id: "open-chat", name: t("name"), callback: () => { void this.openChat(); } });
     this.addRibbonIcon("message-square", t("name"), () => { void this.openChat(); });
     this.addCommand({ id: "open-graph", name: t("graph"), callback: () => { void this.openGraph(); } });
@@ -125,6 +129,7 @@ export default class Dendrite extends Plugin {
     this.live.dispose();
     this.mock.dispose();
     this.quota.dispose();
+    this.usageHosts.clear();
     const vault = this.app.vault as ReloadingVault;
     const pending = Promise.all([vault[shutdown], this.controller?.dispose(), this.auxiliaryDone, this.memory?.whenIdle()])
       .then(() => { if (vault[shutdown] === pending) delete vault[shutdown]; });
@@ -163,7 +168,12 @@ export default class Dendrite extends Plugin {
 
   async openChat(branch?: Branch, anchor?: Anchor) {
     if (branch) await this.controller?.activate(branch);
-    const view = await this.openView(viewType, this.book?.leaf);
+    const workspace = this.app.workspace;
+    const oldLeaf = this.book?.leaf;
+    const standaloneBook = oldLeaf && ![workspace.leftSplit, workspace.rightSplit].some(split => split === oldLeaf.getRoot());
+    if (oldLeaf && !standaloneBook) oldLeaf.detach();
+    const leaves = workspace.getLeavesOfType(viewType);
+    const view = await this.openView(viewType, standaloneBook ? oldLeaf : leaves.find(leaf => leaf.getRoot() === workspace.rootSplit), true);
     if (view?.view instanceof ChatView) {
       view.view.ensureBook();
       if (branch) view.view.focusBranch(branch.id, anchor);
@@ -173,20 +183,49 @@ export default class Dendrite extends Plugin {
   async openGraph() { await this.openView(graphViewType); }
   async openMemory() { await this.openView(memoryViewType); }
 
-  private async openView(type: string, primary?: WorkspaceLeaf) {
+  private async openView(type: string, primary?: WorkspaceLeaf, central = false) {
     if (this.unloaded) return;
     const workspace = this.app.workspace;
-    const leaf = primary ?? workspace.getLeavesOfType(type)[0] ?? workspace.getLeaf("tab");
+    const leaf = primary ?? (central ? undefined : workspace.getLeavesOfType(type)[0]) ?? workspace.getLeaf("tab");
     try {
       if (leaf.getViewState().type !== type) await leaf.setViewState({ type, active: true });
       if (this.unloaded) return;
       await workspace.revealLeaf(leaf);
       if (this.unloaded) return;
       workspace.setActiveLeaf(leaf, { focus: true });
+      this.syncUsage();
       return leaf;
     } catch {
       new Notice(t("storageRead"));
     }
+  }
+
+  attachUsage(leaf: WorkspaceLeaf, host: HTMLElement) {
+    this.usageHosts.set(leaf, host);
+    this.syncUsage();
+    return () => {
+      if (this.usageHosts.get(leaf) === host) this.usageHosts.delete(leaf);
+      this.syncUsage();
+    };
+  }
+
+  private syncUsage() {
+    const leaf = this.app.workspace.activeLeaf;
+    const host = leaf && this.usageHosts.get(leaf);
+    if (this.usage?.host === host) return;
+    if (this.usage) this.removeChild(this.usage.component);
+    this.usage = host && !this.unloaded
+      ? { host, component: this.addChild(new UsageBar(host.createDiv(), this)) } : undefined;
+  }
+
+  selectModel(id: string) {
+    if (this.providerBusy || !this.models.some(model => model.id === id)) return;
+    this.model = id;
+    this.notify();
+  }
+
+  openUsageSettings() {
+    void shell.openExternal(usageSettings).catch(() => new Notice(t("provider")));
   }
 
   async exportCanvas() {

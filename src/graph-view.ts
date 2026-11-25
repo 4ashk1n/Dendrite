@@ -6,7 +6,8 @@ import { graphProjection } from "./graph.ts";
 import type { GraphEdge, GraphNode } from "./graph.ts";
 import { t } from "./i18n.ts";
 import type Dendrite from "./main.ts";
-import { UsageBar } from "./usage-view.ts";
+import { iconButton, labelAction, menuButton, showActions, workspaceHeader } from "./ui.ts";
+import type { MenuAction } from "./ui.ts";
 
 export const graphViewType = "dendrite-graph";
 type Drag = { id?: string; pointer: number; start: Point; origin: Point; point: Point; moved: boolean };
@@ -14,8 +15,8 @@ type Drag = { id?: string; pointer: number; start: Point; origin: Point; point: 
 export class GraphView extends ItemView {
   private stage!: HTMLElement;
   private scene!: HTMLElement;
-  private openBranch!: HTMLButtonElement;
-  private groupBranch!: HTMLButtonElement;
+  private zoomLabel!: HTMLElement;
+  private nodeTools!: HTMLButtonElement;
   private unsubscribe?: () => void;
   private listeners?: AbortController;
   private observer?: ResizeObserver;
@@ -27,7 +28,7 @@ export class GraphView extends ItemView {
   private projection?: ReturnType<typeof graphProjection>;
   private readonly nodeEls = new Map<string, HTMLButtonElement>();
   private readonly edgeEls = new Map<string, HTMLElement>();
-  private usage?: UsageBar;
+  private detachUsage?: () => void;
 
   constructor(leaf: WorkspaceLeaf, private readonly plugin: Dendrite) { super(leaf); }
 
@@ -39,29 +40,37 @@ export class GraphView extends ItemView {
     const { contentEl } = this;
     contentEl.empty();
     contentEl.addClass("dendrite", "dendrite-graph-view");
-    const tools = contentEl.createDiv("dendrite-controls");
-    actionButton(tools, t("book"), () => { void this.plugin.openChat(); });
-    actionButton(tools, t("graphFit"), () => this.fit());
-    actionButton(tools, t("graphZoomOut"), () => this.zoom(0.8, this.center()));
-    actionButton(tools, t("graphZoomIn"), () => this.zoom(1.25, this.center()));
-    this.openBranch = actionButton(tools, t("graphOpen"), () => this.navigate());
-    this.groupBranch = actionButton(tools, t("graphGroup"), () => this.editGroup());
-    actionButton(tools, t("canvasExport"), () => { void this.plugin.exportCanvas(); });
-    const legend = contentEl.createEl("details", { cls: "dendrite-legend" });
-    legend.createEl("summary", { text: t("graphLegend") });
-    const items = legend.createDiv("dendrite-controls");
-    for (const [kind, name] of [["branch", "branch"], ["revision", "revisionEdge"], ["merge", "mergeEdge"]] as const) {
-      items.createSpan({ cls: "dendrite-edge-key edge-" + kind, text: t(name) });
-    }
-    this.stage = contentEl.createDiv("dendrite-graph-stage");
+    workspaceHeader(contentEl, this.plugin, "graph");
+    this.listeners = new AbortController();
+    const signal = this.listeners.signal;
+    const shell = contentEl.createDiv("dendrite-graph-shell");
+    this.stage = shell.createDiv("dendrite-graph-stage");
     this.stage.setAttribute("aria-label", t("graphViewport"));
     this.stage.tabIndex = 0;
     this.scene = this.stage.createDiv("dendrite-graph-scene");
-    this.usage = this.addChild(new UsageBar(contentEl.createDiv(), this.plugin));
+    const zoom = shell.createDiv("dendrite-graph-floating dendrite-graph-zoom");
+    iconButton(zoom, "minus", t("graphZoomOut"), () => this.zoom(0.8, this.center()));
+    this.zoomLabel = zoom.createSpan({ cls: "dendrite-zoom-label", text: "100%" });
+    iconButton(zoom, "plus", t("graphZoomIn"), () => this.zoom(1.25, this.center()));
+    iconButton(zoom, "maximize", t("graphFit"), () => this.fit());
+    const tools = shell.createDiv("dendrite-graph-floating dendrite-graph-tools");
+    this.nodeTools = menuButton(tools, "scan", t("graphNodeActions"), () => this.nodeActions(), { signal });
+    const legend = shell.createDiv("dendrite-legend");
+    legend.hidden = true;
+    legend.createEl("strong", { text: t("graphLegend") });
+    const items = legend.createDiv();
+    for (const [kind, name] of [["branch", "branch"], ["revision", "revisionEdge"], ["merge", "mergeEdge"]] as const) {
+      items.createSpan({ cls: "dendrite-edge-key edge-" + kind, text: t(name) });
+    }
+    menuButton(tools, "ellipsis", t("graphTools"), () => [
+      { icon: "list", label: t("graphLegend"), description: t("graphLegendHint"),
+        checked: !legend.hidden, run: () => { legend.hidden = !legend.hidden; } },
+      { icon: "download", label: t("canvasExport"), description: t("canvasExportHint"),
+        run: () => { void this.plugin.exportCanvas(); } },
+    ], { signal });
+    this.detachUsage = this.plugin.attachUsage(this.leaf, shell.createDiv("dendrite-usage-slot dendrite-graph-usage"));
     this.version = -1;
     this.camera = this.plugin.controller?.chat.ui.camera;
-    this.listeners = new AbortController();
-    const signal = this.listeners.signal;
     this.stage.addEventListener("pointerdown", event => this.beginDrag(event), { signal });
     this.stage.addEventListener("pointermove", event => this.moveDrag(event), { signal });
     this.stage.addEventListener("pointerup", event => this.finishDrag(event, true), { signal });
@@ -93,7 +102,7 @@ export class GraphView extends ItemView {
 
   async onClose() {
     this.unsubscribe?.();
-    if (this.usage) this.removeChild(this.usage);
+    this.detachUsage?.();
     this.listeners?.abort();
     this.observer?.disconnect();
     this.nodeEls.clear();
@@ -106,12 +115,14 @@ export class GraphView extends ItemView {
   private update() {
     const controller = this.plugin.controller;
     if (!controller) {
-      this.openBranch.disabled = true;
-      this.groupBranch.disabled = true;
+      this.nodeTools.disabled = true;
       return;
     }
     if (!this.selectedId) this.selectedId = controller.selected.id;
-    if (this.version === controller.graphVersion) return;
+    if (this.version === controller.graphVersion) {
+      this.updateNodeDetails();
+      return;
+    }
     this.version = controller.graphVersion;
     const focus = this.scene.contains(this.scene.doc.activeElement)
       ? (this.scene.doc.activeElement as HTMLElement).dataset.graphBranch : undefined;
@@ -136,20 +147,31 @@ export class GraphView extends ItemView {
       });
       el.className = "dendrite-graph-node";
       el.dataset.graphBranch = branch.id;
-      el.title = branch.title;
       el.style.width = node.width + "px";
       el.style.height = node.height + "px";
       el.createEl("strong", { text: branch.title });
-      el.createEl("small", { text: branch.archived
-        ? t("archived") : branch.anchor?.quote.replace(/\s+/gu, " ").slice(0, 75) || "" });
+      const metadata = el.createDiv("dendrite-node-meta");
+      metadata.createEl("small", { cls: "dendrite-node-state" });
+      metadata.createEl("small", { cls: "dendrite-node-count" });
       el.addEventListener("dblclick", () => this.navigate(branch.id));
+      const openMenu = (at?: MouseEvent) => {
+        this.select(branch.id);
+        showActions(el, this.nodeActions(), this.listeners?.signal, at);
+      };
+      el.addEventListener("contextmenu", event => { event.preventDefault(); openMenu(event); });
       el.addEventListener("keydown", event => {
+        if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) {
+          event.preventDefault();
+          openMenu();
+          return;
+        }
         if (event.key !== "Enter") return;
         event.preventDefault();
         this.navigate(branch.id);
       });
       this.nodeEls.set(branch.id, el);
     }
+    this.updateNodeDetails();
     this.select(this.selectedId);
     this.paintPositions();
     if (!this.camera) this.fit();
@@ -160,8 +182,30 @@ export class GraphView extends ItemView {
   private select(id: string) {
     this.selectedId = id;
     for (const [key, node] of this.nodeEls) node.setAttribute("aria-pressed", String(id === key));
-    this.openBranch.disabled = !this.nodeEls.has(id);
-    this.groupBranch.disabled = this.openBranch.disabled;
+    this.nodeTools.disabled = !this.nodeEls.has(id);
+  }
+
+  private updateNodeDetails() {
+    const controller = this.plugin.controller;
+    for (const { branch } of this.projection?.nodes ?? []) {
+      const node = this.nodeEls.get(branch.id)!;
+      const status = t(branch.archived ? "archived" : controller?.isBusy(branch) ? "streaming"
+        : branch === controller?.selected ? "graphActive" : "graphAvailable");
+      const count = branch.turns.length * 2;
+      const label = branch.title + " · " + status + " · " + t("messagesCount") + " " + count;
+      if (node.getAttribute("aria-label") === label) continue;
+      labelAction(node, label);
+      node.querySelector(".dendrite-node-state")?.setText(status);
+      node.querySelector(".dendrite-node-count")?.setText(String(count));
+      node.classList.toggle("is-current", branch === controller?.selected);
+    }
+  }
+
+  private nodeActions(): MenuAction[] {
+    return [
+      { icon: "arrow-up-right", label: t("graphOpen"), description: t("graphOpenHint"), run: () => this.navigate() },
+      { icon: "group", label: t("graphGroup"), description: t("graphGroupHint"), run: () => this.editGroup() },
+    ];
   }
 
   private navigate(id = this.selectedId) {
@@ -251,6 +295,10 @@ export class GraphView extends ItemView {
     const camera = this.camera;
     if (!camera) return;
     this.scene.style.transform = `translate(${camera.x}px, ${camera.y}px) scale(${camera.scale})`;
+    const step = Math.max(10, 24 * camera.scale);
+    this.stage.style.backgroundSize = step + "px " + step + "px";
+    this.stage.style.backgroundPosition = camera.x + "px " + camera.y + "px";
+    this.zoomLabel.setText(Math.round(camera.scale * 100) + "%");
   }
 
   private beginDrag(event: PointerEvent) {
