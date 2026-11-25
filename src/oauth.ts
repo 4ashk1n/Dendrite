@@ -84,6 +84,7 @@ function openCallback(
 export class ChatGptAuth {
   private session?: Session;
   private operation?: Promise<unknown>;
+  private refreshing?: Promise<string>;
   private readonly lifecycle = new AbortController();
 
   constructor(
@@ -215,7 +216,7 @@ export class ChatGptAuth {
     const session = this.session;
     if (!session) throw new ProviderError("auth");
     if (session.expires > Date.now() + 60_000) return session.access;
-    return this.exclusive(async () => {
+    this.refreshing ??= this.exclusive(async () => {
       // A cancelled chat must not abandon a refresh after the server rotates its token.
       const scoped = AbortSignal.any([this.lifecycle.signal, AbortSignal.timeout(20_000)]);
       try {
@@ -230,9 +231,11 @@ export class ChatGptAuth {
         }
         throw error;
       }
-      signal.throwIfAborted();
       return this.session.access;
-    });
+    }).finally(() => { this.refreshing = undefined; });
+    const access = await this.refreshing;
+    signal.throwIfAborted();
+    return access;
   }
 
   async signOut(signal: AbortSignal) {

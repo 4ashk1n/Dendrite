@@ -58,14 +58,24 @@ export class ChatStore {
     const info = await stat(path);
     if (!info) return newChat();
     if (!info.isFile() || info.isSymbolicLink()) throw new Error("Unsafe storage file");
-    const chat = parseChat(await readFile(path, "utf8"));
-    let changed = false;
-    for (const { assistant } of chat.branch.turns) {
-      if (assistant.status !== "streaming") continue;
-      assistant.status = "interrupted";
-      changed = true;
+    const raw = await readFile(path, "utf8");
+    const chat = parseChat(raw);
+    const migration = record(JSON.parse(raw)).schemaVersion === 1;
+    if (migration) {
+      const backup = join(dir, "chat.v1.json.bak");
+      const existing = await stat(backup);
+      if (existing && (!existing.isFile() || existing.isSymbolicLink())) throw new Error("Unsafe migration backup");
+      if (!existing) await this.writeAtomic(dir, backup, raw);
     }
-    if (changed) await this.save(chat);
+    let changed = false;
+    for (const branch of chat.branches) {
+      for (const { assistant } of branch.turns) {
+        if (assistant.status !== "streaming") continue;
+        assistant.status = "interrupted";
+        changed = true;
+      }
+    }
+    if (changed || migration) await this.save(chat);
     return chat;
   }
 
@@ -77,22 +87,34 @@ export class ChatStore {
       const path = join(directory, "chat.json");
       const existing = await stat(path);
       if (existing && (!existing.isFile() || existing.isSymbolicLink())) throw new Error("Unsafe storage file");
-      const temporary = join(directory, ".chat-" + randomUUID() + ".tmp");
-      const file = await open(temporary, "wx", 0o600);
-      try {
-        try {
-          await file.writeFile(snapshot, "utf8");
-          await file.sync();
-        } finally {
-          await file.close();
-        }
-        await rename(temporary, path);
-      } catch (error) {
-        await unlink(temporary).catch(() => undefined);
-        throw error;
-      }
+      await this.writeAtomic(directory, path, snapshot);
     });
     this.pending = write.catch(() => undefined);
     return write;
+  }
+
+  async exportCanvas(data: unknown): Promise<string> {
+    const directory = await this.directory(true);
+    if (!directory) throw new Error("Missing storage directory");
+    const name = "Dendrite-" + randomUUID() + ".canvas";
+    await this.writeAtomic(directory, join(directory, name), JSON.stringify(data, null, 2) + "\n");
+    return [...this.parts, name].join("/");
+  }
+
+  private async writeAtomic(directory: string, path: string, snapshot: string) {
+    const temporary = join(directory, ".chat-" + randomUUID() + ".tmp");
+    const file = await open(temporary, "wx", 0o600);
+    try {
+      try {
+        await file.writeFile(snapshot, "utf8");
+        await file.sync();
+      } finally {
+        await file.close();
+      }
+      await rename(temporary, path);
+    } catch (error) {
+      await unlink(temporary).catch(() => undefined);
+      throw error;
+    }
   }
 }

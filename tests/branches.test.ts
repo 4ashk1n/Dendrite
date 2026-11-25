@@ -1,0 +1,226 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { setImmediate } from "node:timers/promises";
+import { test } from "node:test";
+import { forkBranch, lineage, mergeSnapshot, resolveMessages, visiblePages } from "../src/branches.ts";
+import { ChatController } from "../src/controller.ts";
+import { makeAnchor, newChat, parseChat } from "../src/domain.ts";
+import type { Branch, Turn } from "../src/domain.ts";
+import { canvasProjection, graphProjection } from "../src/graph.ts";
+import { MockProvider } from "../src/provider.ts";
+import type { Request, StreamEvent } from "../src/provider.ts";
+import { ChatStore } from "../src/storage.ts";
+
+function addTurn(branch: Branch, prompt: string, reply: string, status: Turn["assistant"]["status"] = "complete") {
+  const turn: Turn = {
+    user: { id: randomUUID(), role: "user", createdAt: 1, content: prompt },
+    assistant: {
+      id: randomUUID(), requestId: randomUUID(), role: "assistant", createdAt: 2, content: reply,
+      status, model: "mock", provider: "mock",
+    },
+  };
+  branch.turns.push(turn);
+  return turn;
+}
+
+test("forks from a middle message or an exact repeated quote and excludes later and sibling turns", () => {
+  const chat = newChat();
+  const root = chat.branches[0];
+  addTurn(root, "early", "early answer");
+  const cut = addTurn(root, "middle", "quote 🙂 quote");
+  addTurn(root, "late", "late answer");
+  const sibling = forkBranch(chat, root, cut.user.id);
+  addTurn(sibling, "sibling secret", "sibling answer");
+  const child = forkBranch(chat, root, cut.assistant.id, { start: 9, end: 14 });
+  assert.deepEqual(child.anchor, { messageId: cut.assistant.id, revision: 1, start: 9, end: 14, quote: "quote" });
+  assert.equal(child.title, "quote");
+  addTurn(child, "child", "child answer");
+  assert.deepEqual(resolveMessages(chat, child).map(message => message.content),
+    ["early", "early answer", "middle", "quote 🙂 quote", "child", "child answer"]);
+  assert.deepEqual(resolveMessages(chat, sibling).map(message => message.content),
+    ["early", "early answer", "middle", "sibling secret", "sibling answer"]);
+  assert.throws(() => makeAnchor(cut.assistant, 13, 99), /anchor/u);
+});
+
+test("creates a revision with inherited prefix, a new source ID and original answers intact", async () => {
+  const chat = newChat();
+  const controller = new ChatController(chat, { save: async () => {} });
+  const root = controller.root;
+  addTurn(root, "earlier", "earlier answer");
+  const original = addTurn(root, "old prompt", "old answer");
+  addTurn(root, "newer turn", "newer answer");
+  const revision = controller.fork(root, original.user.id, { revision: true });
+  assert.equal(revision.draft, original.user.content);
+  controller.setDraft("edited", revision);
+  let request: Request | undefined;
+  class Echo extends MockProvider {
+    async *stream(input: Request): AsyncGenerator<StreamEvent> {
+      request = input;
+      yield { type: "delta", text: "new answer" };
+      yield { type: "complete" };
+    }
+  }
+  const alternative = await controller.send(new Echo(), "mock", undefined, revision);
+  assert.deepEqual(request?.messages.map(message => message.content), ["earlier", "earlier answer", "edited"]);
+  assert.equal(alternative?.user.revisionOf, original.user.id);
+  assert.notEqual(alternative?.user.id, original.user.id);
+  assert.equal(root.turns[1].assistant.content, "old answer");
+  assert.equal(graphProjection(chat).edges[0]?.kind, "revision");
+  assert.doesNotThrow(() => parseChat(JSON.stringify(chat)));
+});
+
+test("merges only explicit snapshots with provenance, preserves earlier forks and rejects duplicates", () => {
+  const chat = newChat();
+  const root = chat.branches[0];
+  const original = addTurn(root, "root prompt", "root answer");
+  const source = forkBranch(chat, root, original.assistant.id);
+  const result = addTurn(source, "private source prompt", "private full source answer");
+  const firstFork = forkBranch(chat, root, original.assistant.id);
+  const merge = mergeSnapshot(chat, root, source, result.assistant.id, "only selected finding");
+  assert.equal(merge.anchor.messageId, result.assistant.id);
+  assert.equal(merge.sourceBranchId, source.id);
+  assert.throws(() => mergeSnapshot(chat, root, source, result.assistant.id, "other"), /duplicate/u);
+  assert.throws(() => mergeSnapshot(chat, root, root, original.user.id, "self"), /merge/u);
+  const followUp = addTurn(root, "after merge", "root follow-up");
+  const laterFork = forkBranch(chat, root, followUp.assistant.id);
+  const merged = resolveMessages(chat, laterFork).map(message => message.content);
+  assert.equal(merged.length, 5);
+  assert.match(merged[2], /only selected finding/u);
+  assert.doesNotMatch(merged.join(" "), /private full|private source/u);
+  assert.deepEqual(resolveMessages(chat, firstFork).map(message => message.content), ["root prompt", "root answer"]);
+  assert.equal(graphProjection(chat).edges.some(edge => edge.kind === "merge" && edge.from === source.id && edge.to === root.id), true);
+  assert.doesNotThrow(() => parseChat(JSON.stringify(chat)));
+  root.merges.push({ ...merge, id: randomUUID() });
+  assert.throws(() => parseChat(JSON.stringify(chat)), /Duplicate merge/u);
+});
+
+test("resolves and reloads a 100-level iterative path and rejects cycles", () => {
+  const chat = newChat();
+  let branch = chat.branches[0];
+  for (let index = 0; index < 100; index++) {
+    const turn = addTurn(branch, "prompt " + index, "answer " + index);
+    branch = forkBranch(chat, branch, turn.assistant.id);
+  }
+  const restored = parseChat(JSON.stringify(chat));
+  const deepest = restored.branches.at(-1)!;
+  assert.equal(lineage(restored, deepest).length, 101);
+  assert.equal(resolveMessages(restored, deepest).length, 200);
+  assert.equal(graphProjection(restored).nodes.at(-1)?.x, 25_000);
+  const first = restored.branches[1];
+  const second = restored.branches[2];
+  first.parentId = second.id;
+  first.anchor = makeAnchor(second.turns[0].assistant);
+  assert.throws(() => lineage(restored, deepest), /cycle/u);
+  assert.throws(() => parseChat(JSON.stringify(restored)), /cycle/u);
+});
+
+test("retains only the two most recent pages, supports narrow mode and preserves archive ancestry", () => {
+  const chat = newChat();
+  const controller = new ChatController(chat, { save: async () => {} });
+  const a = controller.root;
+  const b = controller.fork(a, addTurn(a, "a", "A").assistant.id);
+  const c = controller.fork(b, addTurn(b, "b", "B").assistant.id);
+  const d = controller.fork(c, addTurn(c, "c", "C").assistant.id);
+  assert.deepEqual(visiblePages(chat.ui.activation, false), [c.id, d.id]);
+  controller.activate(a);
+  controller.activate(a);
+  assert.deepEqual(visiblePages(chat.ui.activation, false), [d.id, a.id]);
+  assert.deepEqual(visiblePages(chat.ui.activation, true), [a.id]);
+  assert.deepEqual(chat.ui.activation, [b.id, c.id, d.id, a.id]);
+  controller.archive(c, true);
+  assert.equal(chat.ui.activation.includes(c.id), false);
+  assert.equal(lineage(chat, d)[2], c);
+  controller.activate(c);
+  assert.equal(controller.canStart(c), false);
+  controller.archive(c, false);
+  assert.equal(controller.selected, c);
+  assert.equal(controller.canStart(c), true);
+  controller.dispose();
+});
+
+test("persists scoped drafts, anchored scroll, graph layout and stream state while pages are collapsed", async t => {
+  const vault = await mkdtemp(join(tmpdir(), "dendrite-m2-"));
+  t.after(() => rm(vault, { recursive: true, force: true }));
+  const store = new ChatStore(vault, "Dendrite");
+  const chat = await store.load();
+  const controller = new ChatController(chat, store);
+  const a = controller.root;
+  const prompt = addTurn(a, "ancestor", "source");
+  const b = controller.fork(a, prompt.user.id);
+  const c = controller.fork(a, prompt.user.id);
+  const d = controller.fork(a, prompt.user.id);
+  const gates = new Map<string, () => void>();
+  const requests = new Map<string, Request>();
+  class Controlled extends MockProvider {
+    async *stream(request: Request): AsyncGenerator<StreamEvent> {
+      const prompt = request.messages.at(-1)!.content;
+      requests.set(prompt, request);
+      yield { type: "delta", text: prompt + " partial" };
+      await new Promise<void>(resolve => { gates.set(prompt, resolve); });
+      yield { type: "delta", text: " done" };
+      yield { type: "complete" };
+    }
+  }
+  const provider = new Controlled();
+  controller.setDraft("stream A", a);
+  const runningA = controller.send(provider, "mock", undefined, a);
+  controller.setDraft("stream B", b);
+  const runningB = controller.send(provider, "mock", undefined, b);
+  controller.setDraft("draft C", c);
+  assert.equal(controller.canStart(c), false);
+  assert.equal(await controller.send(provider, "mock", undefined, c), undefined);
+  assert.deepEqual(visiblePages(chat.ui.activation, false), [c.id, d.id]);
+  controller.setScroll(a, { messageId: prompt.user.id, offset: -6, top: 120 });
+  controller.setNode(d, { x: 250, y: 1230, group: "Tests" });
+  controller.setCamera({ x: 33, y: -20, scale: 0.8 });
+  const deadline = Date.now() + 1800;
+  while (gates.size < 2 && Date.now() < deadline) await setImmediate();
+  assert.equal(gates.size, 2);
+  assert.equal(a.turns.at(-1)?.assistant.content, "stream A partial");
+  assert.deepEqual(requests.get("stream B")?.messages.map(message => message.content), ["ancestor", "stream B"]);
+  assert.equal(await controller.send(provider, "mock", undefined, a), undefined);
+  controller.cancel(b);
+  const cancelled = await runningB;
+  assert.equal(cancelled?.assistant.status, "cancelled");
+  gates.get("stream B")!();
+  gates.get("stream A")!();
+  assert.equal((await runningA)?.assistant.content, "stream A partial done");
+  assert.equal(controller.busy, false);
+  controller.activate(a);
+  await controller.flush();
+  assert.deepEqual(await store.load(), chat);
+  assert.equal(c.draft, "draft C");
+  assert.deepEqual(visiblePages(chat.ui.activation, false), [d.id, a.id]);
+  const data = canvasProjection(chat, { branch: "Branch", merge: "Merge", revision: "Revision" });
+  const path = await store.exportCanvas(data);
+  assert.match(path, /^Dendrite\/.*\.canvas$/u);
+  assert.deepEqual(JSON.parse(await readFile(join(vault, path), "utf8")), data);
+  const nodeIds = new Set(data.nodes.map(node => node.id));
+  assert.equal(nodeIds.size, data.nodes.length);
+  assert.equal(data.edges.every(edge => nodeIds.has(edge.fromNode) && nodeIds.has(edge.toNode)), true);
+  assert.equal(data.nodes.some(node => node.type === "group"), true);
+});
+
+test("backs up and migrates v1 with stable IDs, draft and interrupted generation", async t => {
+  const vault = await mkdtemp(join(tmpdir(), "dendrite-v1-"));
+  t.after(() => rm(vault, { recursive: true, force: true }));
+  const oldChat = newChat();
+  const root = oldChat.branches[0];
+  const turn = addTurn(root, "long ago", "unfinished", "streaming");
+  const raw = JSON.stringify({ schemaVersion: 1, conversation: oldChat.conversation,
+    branch: { id: root.id, conversationId: oldChat.conversation.id, title: root.title, turns: root.turns },
+    draft: "recovered draft" });
+  await mkdir(join(vault, "Dendrite"));
+  await writeFile(join(vault, "Dendrite", "chat.json"), raw);
+  const store = new ChatStore(vault, "Dendrite");
+  const migrated = await store.load();
+  assert.equal(await readFile(join(vault, "Dendrite", "chat.v1.json.bak"), "utf8"), raw);
+  assert.equal(migrated.schemaVersion, 2);
+  assert.equal(migrated.branches[0].turns[0].assistant.id, turn.assistant.id);
+  assert.equal(migrated.branches[0].turns[0].assistant.status, "interrupted");
+  assert.equal(migrated.branches[0].draft, "recovered draft");
+  assert.deepEqual(await store.load(), migrated);
+});

@@ -38,6 +38,7 @@
 }
 .dendrite-markdown {
   white-space: pre-wrap;
+  user-select: text;
 }
 .dendrite-markdown p {
   margin-block: var(--size-4-2);
@@ -51,4 +52,188 @@
   margin-bottom: var(--size-4-2);
   resize: vertical;
   min-height: 3em;
+}
+.dendrite-book,
+.dendrite-pages {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+}
+.dendrite-book { gap: var(--size-4-2); }
+.dendrite-pages { gap: var(--size-4-3); }
+.dendrite-stack {
+  display: flex;
+  align-self: stretch;
+  gap: 2px;
+  max-width: min(30%, 168px);
+  padding: 2px 4px 8px 2px;
+  overflow: auto;
+}
+.dendrite-stack button {
+  flex: 0 0 26px;
+  width: 26px;
+  min-height: 50px;
+  max-height: 260px;
+  height: max-content;
+  padding: 8px 3px;
+  writing-mode: vertical-rl;
+  text-align: start;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-s) var(--radius-s) 0 0;
+  background: var(--background-secondary);
+  box-shadow: 3px 2px 0 var(--background-modifier-border);
+}
+.dendrite-page {
+  display: flex;
+  flex: 1 1 0;
+  min-width: 0;
+  flex-direction: column;
+  gap: var(--size-4-2);
+  padding: var(--size-4-2);
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-m);
+  background: var(--background-primary);
+  animation: dendrite-page-in 120ms ease-out;
+}
+.dendrite-page.is-active { border-color: var(--interactive-accent); }
+.dendrite-page:focus-visible,
+.dendrite-message:focus-visible,
+.dendrite-stack button:focus-visible {
+  outline: 2px solid var(--interactive-accent);
+  outline-offset: -2px;
+}
+@keyframes dendrite-page-in {
+  from { opacity: .8; transform: translateX(-4px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .dendrite-page { animation: none; }
+}
+.dendrite-breadcrumb {
+  display: flex;
+  align-items: center;
+  gap: var(--size-4-1);
+  overflow-x: auto;
+  white-space: nowrap;
+  padding-bottom: var(--size-4-1);
+  margin-bottom: var(--size-4-1);
+}
+.dendrite-page-header blockquote,
+.dendrite-merge blockquote {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  margin: var(--size-4-1) 0;
+  padding: 0 var(--size-4-2);
+  border-inline-start: 2px solid var(--interactive-accent);
+}
+.dendrite-page-header blockquote {
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.dendrite-merge {
+  background: var(--background-secondary);
+  border-radius: var(--radius-m);
+  padding: var(--size-4-2);
+  margin-bottom: var(--size-4-2);
+}
+.dendrite-message-actions,
+.dendrite-forks,
+.dendrite-quote-menu { margin-block: var(--size-4-1); }
+.dendrite-forks:empty { display: none; }
+.dendrite-message-actions button,
+.dendrite-forks button,
+.dendrite-quote-menu button {
+  font-size: var(--font-ui-smaller);
+  max-width: 100%;
+  height: auto;
+  white-space: normal;
+}
+.dendrite-message.is-streaming .dendrite-final-action,
+.dendrite-page.is-archived .dendrite-mutation {
+  display: none;
+}
+.dendrite-dialog,
+.dendrite-dialog label {
+  display: grid;
+  gap: var(--size-4-2);
+}
+.dendrite-dialog textarea { resize: vertical; }
+.dendrite-graph-stage {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+  overflow: hidden;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-m);
+  background: var(--background-secondary);
+  cursor: grab;
+  touch-action: none;
+}
+.dendrite-graph-stage.is-dragging { cursor: grabbing; }
+.dendrite-graph-scene {
+  position: absolute;
+  transform-origin: 0 0;
+  inset: 0;
+  pointer-events: none;
+}
+.dendrite-graph-node,
+.dendrite-graph-group,
+.dendrite-edge { position: absolute; }
+.dendrite-graph-node {
+  display: block;
+  text-align: start;
+  pointer-events: auto;
+  padding: var(--size-4-2);
+  border: 1px solid var(--background-modifier-border);
+  background: var(--background-primary);
+  user-select: none;
+  overflow: hidden;
+  cursor: pointer;
+}
+.dendrite-graph-node[aria-pressed="true"] { border: 2px solid var(--interactive-accent); }
+.dendrite-graph-node strong,
+.dendrite-graph-node small {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.dendrite-graph-node small { color: var(--text-muted); }
+.dendrite-graph-group {
+  border: 1px solid var(--background-modifier-border-hover);
+  border-radius: var(--radius-m);
+  background: var(--background-secondary-alt);
+  color: var(--text-muted);
+  padding: var(--size-4-2);
+}
+.dendrite-edge,
+.dendrite-edge-key::before { border-top: 2px solid var(--edge-color); }
+.dendrite-edge { transform-origin: 0 0; }
+.dendrite-edge::after {
+  content: "";
+  position: absolute;
+  right: 0;
+  top: -5px;
+  border-block: 4px solid transparent;
+  border-inline-start: 7px solid var(--edge-color);
+}
+.edge-branch { --edge-color: var(--color-cyan); }
+.edge-revision { --edge-color: var(--color-purple); }
+.edge-merge { --edge-color: var(--color-orange); }
+.edge-revision.dendrite-edge,
+.edge-revision.dendrite-edge-key::before { border-top-style: dotted; }
+.edge-merge.dendrite-edge,
+.edge-merge.dendrite-edge-key::before { border-top-style: dashed; }
+.dendrite-edge-key::before {
+  content: "";
+  display: inline-block;
+  vertical-align: middle;
+  width: 24px;
+  margin-inline-end: var(--size-4-1);
 }

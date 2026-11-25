@@ -19,7 +19,7 @@ test("streams mock chunks, retains drafts and history on restart, and serializes
   const controller = new ChatController(initial, store);
   const chunks: string[] = [];
   controller.subscribe(() => {
-    const answer = initial.branch.turns.at(-1)?.assistant;
+    const answer = controller.root.turns.at(-1)?.assistant;
     if (answer?.status === "streaming") chunks.push(answer.content);
   });
   controller.setDraft("Hello");
@@ -56,8 +56,8 @@ test("reports provider errors and retries without replacing the failed turn", as
   controller.setDraft("preserved draft");
   const retry = await controller.send(new Success(), "mock", failed);
   assert.deepEqual(request?.messages, [{ role: "user", content: "/error" }]);
-  assert.equal(chat.draft, "preserved draft");
-  assert.equal(chat.branch.turns.length, 2);
+  assert.equal(controller.root.draft, "preserved draft");
+  assert.equal(controller.root.turns.length, 2);
   assert.notEqual(retry?.assistant.requestId, failed.assistant.requestId);
   assert.equal(failed.assistant.status, "error");
   assert.equal(retry?.assistant.status, "complete");
@@ -85,7 +85,7 @@ for (const action of ["cancel", "dispose", "timeout"] as const) {
     controller.setDraft("question");
     const first = new Promise<void>(resolve => {
       controller.subscribe(() => {
-        if (chat.branch.turns[0]?.assistant.content === "first") resolve();
+        if (controller.root.turns[0]?.assistant.content === "first") resolve();
       });
     });
     const generation = controller.send(new Slow(), "mock");
@@ -127,9 +127,9 @@ test("rejects schema and duplicate IDs, preserves corrupt history, and recovers 
   turn.assistant.status = "streaming";
   await store.save(chat);
   const restored = await store.load();
-  assert.equal(restored.branch.turns[0].assistant.status, "interrupted");
-  assert.equal((await store.load()).branch.turns[0].assistant.status, "interrupted");
-  assert.throws(() => parseChat(JSON.stringify({ ...chat, schemaVersion: 2 })), /schema/u);
+  assert.equal(restored.branches[0].turns[0].assistant.status, "interrupted");
+  assert.equal((await store.load()).branches[0].turns[0].assistant.status, "interrupted");
+  assert.throws(() => parseChat(JSON.stringify({ ...chat, schemaVersion: 99 })), /schema/u);
   turn.assistant.id = turn.user.id;
   assert.throws(() => parseChat(JSON.stringify(chat)), /schema/u);
   const path = join(vault, "Dendrite", "chat.json");

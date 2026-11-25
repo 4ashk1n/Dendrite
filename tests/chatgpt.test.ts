@@ -64,7 +64,7 @@ test("OAuth binds loopback state and PKCE, validates signed identity, rotates cr
   let callback!: Promise<void>;
   let granted = false;
   let authorized = false;
-  let refreshed = false;
+  let refreshes = 0;
   let revoked = false;
   const testToken = (claims: object) => {
     const base64 = (value: object) => Buffer.from(JSON.stringify(value)).toString("base64url");
@@ -79,7 +79,7 @@ test("OAuth binds loopback state and PKCE, validates signed identity, rotates cr
       if (fields.get("grant_type") === "refresh_token") {
         assert.equal(fields.get("refresh_token"), "refresh-synthetic");
         assert.equal(fields.has("scope"), false);
-        refreshed = true;
+        refreshes++;
         return Response.json({ token_type: "Bearer", scope: "chatgpt.tokens.use.direct",
           access_token: "replacement-synthetic", refresh_token: "rotated-synthetic", expires_in: 3600 });
       }
@@ -138,8 +138,9 @@ test("OAuth binds loopback state and PKCE, validates signed identity, rotates cr
     assert.equal(auth.account, "oaiapp_test");
     assert.equal(auth.saved, "oaiapp_test");
     assert.doesNotMatch(JSON.stringify([...registration]), /access-synthetic|refresh-synthetic|id_token/u);
-    assert.equal(await auth.accessToken(signal()), "replacement-synthetic");
-    assert.equal(refreshed, true);
+    assert.deepEqual(await Promise.all([auth.accessToken(signal()), auth.accessToken(signal())]),
+      ["replacement-synthetic", "replacement-synthetic"]);
+    assert.equal(refreshes, 1);
     await auth.signOut(signal());
     assert.equal(revoked, true);
     assert.equal(auth.account, undefined);

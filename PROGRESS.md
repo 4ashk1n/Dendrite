@@ -1,14 +1,14 @@
 # Progress
 
-Current milestone: M1 implemented. M2 pending.
+Current milestone: M2 implemented. M3 pending.
 
-- Desktop Obsidian plugin with a root chat, Markdown rendering, RU/EN UI, draft persistence, streamed replies, cancellation and retry.
-- Version 1 conversation JSON with validated identifiers, serialized atomic writes and recovery of interrupted replies. Configurable vault-relative folder.
-- Deterministic offline Mock and opt-in Sign in with ChatGPT with account model discovery and text-only Responses streaming. See the [official eligibility and integration guide](https://developers.openai.com/siwc/token-sharing-open-source).
-- Installation and smoke scenario in [README.md](README.md). Build outputs: `manifest.json`, `main.js`, `styles.css`.
+- Nested forks from messages and exact quotes, source navigation, revision branches for edits and regeneration, explicit merge snapshots with provenance, search and recoverable archive.
+- Version 2 conversation JSON with a v1 backup before migration. The context resolver walks the parent path up to each fork and adds only selected merge snapshots. Previous replies and archived ancestry are retained.
+- One book mounts at most two transcript pages or one at narrow widths. Least-recently-active pages collapse into a lightweight stack. Drafts, scroll anchors and navigation restore independently. Streams are per branch with a configurable global cap, default two.
+- Graph ItemView uses the same store and persists node positions, groups and camera. Export writes a native JSON Canvas 1.0 projection. Installation and manual scenarios in [README.md](README.md).
 
-Checks on 2026-11-25: `npm run typecheck`, `npm run lint`, `npm test` (12 passed), `npm run build`. OAuth tests used synthetic credentials, a loopback callback and injected HTTP fixtures.
+Checks on 2026-11-25: `npm run typecheck`, `npm run lint`, `npm test` (19 passed, including 100 levels, cycle rejection, sibling isolation and v1 migration), `npm run build`. Artifacts: `manifest.json`, `main.js`, `styles.css`.
 
-Host check: Obsidian Desktop 1.12.7 with a disposable vault and isolated profile. Mock smoke passed for streaming, code and math rendering, cancel, error, retry and restoration of the history/draft after reloading Obsidian's workspace.
+Host check: Obsidian Desktop 1.12.7, isolated profile and disposable vault, Mock only. Verified migration, quote/source, A→B→C→D→A, wide/narrow transcript counts, cleanup and continuing stream on collapse, draft/scroll, graph drag/group/navigation, native Canvas open, reload, light/dark/reduced motion, merge, archive/search/restore, edit and regenerate.
 
-Live integration gate: real OAuth, account plan access, live cancellation and usage remain unverified pending approval for a live smoke test. Tokens are session-only. No paid API fallback; Mock remains available.
+Live integration gate from M1: real OAuth, account plan access, live cancellation and usage await an approved smoke test. Tokens are session-only. Offline Mock remains available.

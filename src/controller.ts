@@ -1,22 +1,34 @@
 import { randomUUID } from "node:crypto";
-import type { Chat, ErrorCode, Turn } from "./domain.ts";
+import { forkBranch, mergeSnapshot, resolveMessages } from "./branches.ts";
+import type { Branch, Camera, Chat, ErrorCode, NodeLayout, Scroll, Turn } from "./domain.ts";
 import { ProviderError } from "./provider.ts";
-import type { Provider, Request, StreamEvent } from "./provider.ts";
+import type { Provider, StreamEvent } from "./provider.ts";
 
 export class ChatController {
   private listeners = new Set<() => void>();
-  private active?: AbortController;
+  private readonly active = new Map<string, AbortController>();
   private pendingSave?: ReturnType<typeof setTimeout>;
   private disposed = false;
   saveFailed = false;
+  graphVersion = 0;
 
   constructor(
     readonly chat: Chat,
     private readonly store: { save(chat: Chat): Promise<void> },
     private readonly timeoutMs = 120_000,
+    private readonly globalLimit = 2,
   ) {}
 
-  get busy() { return !!this.active; }
+  get busy() { return this.active.size > 0; }
+  get hasCapacity() { return !this.disposed && this.active.size < this.globalLimit; }
+  get root() { return this.branch(this.chat.conversation.rootBranchId)!; }
+  get selected() { return this.branch(this.chat.ui.activation.at(-1) ?? "") ?? this.root; }
+
+  branch(id: string) { return this.chat.branches.find(branch => branch.id === id); }
+  isBusy(branch: Branch) { return this.active.has(branch.id); }
+  canStart(branch: Branch) {
+    return this.hasCapacity && !branch.archived && !this.isBusy(branch);
+  }
 
   subscribe(listener: () => void): () => void {
     this.listeners.add(listener);
@@ -27,9 +39,77 @@ export class ChatController {
     for (const listener of this.listeners) listener();
   }
 
-  setDraft(draft: string) {
-    if (this.disposed || this.chat.draft === draft) return;
-    this.chat.draft = draft;
+  setDraft(draft: string, branch = this.root) {
+    if (this.disposed || branch.archived || branch.draft === draft) return;
+    branch.draft = draft;
+    this.scheduleSave();
+    this.notify();
+  }
+
+  activate(branch: Branch) {
+    if (this.selected === branch) return;
+    this.chat.ui.activation = this.chat.ui.activation.filter(id => id !== branch.id).concat(branch.id);
+    this.notify();
+    return this.flush();
+  }
+
+  fork(parent: Branch, messageId: string, options?: Parameters<typeof forkBranch>[3]) {
+    const branch = forkBranch(this.chat, parent, messageId, options);
+    this.graphVersion++;
+    this.activate(branch);
+    return branch;
+  }
+
+  rename(branch: Branch, title: string) {
+    const normalized = title.trim().replace(/\s+/gu, " ").slice(0, 100);
+    if (!normalized || normalized === branch.title) return;
+    branch.title = normalized;
+    this.graphChanged();
+  }
+
+  archive(branch: Branch, archived: boolean) {
+    if (branch === this.root || branch.archived === archived) return;
+    branch.archived = archived;
+    if (archived) {
+      const wasSelected = this.selected === branch;
+      const activation = this.chat.ui.activation.filter(id => id !== branch.id);
+      if (wasSelected) {
+        const parent = this.branch(branch.parentId ?? "");
+        const fallback = parent && !parent.archived ? parent : this.root;
+        if (!activation.length) activation.push(fallback.id);
+      }
+      this.chat.ui.activation = activation;
+    }
+    this.graphChanged();
+    if (!archived) this.activate(branch);
+  }
+
+  merge(target: Branch, source: Branch, messageId: string, snapshot: string) {
+    const merge = mergeSnapshot(this.chat, target, source, messageId, snapshot);
+    this.graphChanged();
+    return merge;
+  }
+
+  setScroll(branch: Branch, scroll?: Scroll) {
+    const old = this.chat.ui.scroll[branch.id];
+    if (old?.messageId === scroll?.messageId && old?.offset === scroll?.offset && old?.top === scroll?.top) return;
+    if (scroll) this.chat.ui.scroll[branch.id] = scroll;
+    else delete this.chat.ui.scroll[branch.id];
+    this.scheduleSave();
+  }
+
+  setNode(branch: Branch, layout: NodeLayout) {
+    this.chat.ui.nodes[branch.id] = layout;
+    this.graphChanged();
+  }
+
+  setCamera(camera: Camera) {
+    this.chat.ui.camera = camera;
+    this.scheduleSave();
+  }
+
+  private graphChanged() {
+    this.graphVersion++;
     this.scheduleSave();
     this.notify();
   }
@@ -55,42 +135,39 @@ export class ChatController {
     }
   }
 
-  cancel() {
-    this.active?.abort("cancelled");
+  cancel(branch = this.root) {
+    this.active.get(branch.id)?.abort("cancelled");
   }
 
   dispose() {
     this.disposed = true;
     this.listeners.clear();
-    this.active?.abort("interrupted");
-    if (this.pendingSave && !this.active) void this.flush();
+    for (const active of this.active.values()) active.abort("interrupted");
+    if (this.pendingSave && !this.busy) void this.flush();
   }
 
-  async send(provider: Provider, model: string, retry?: Turn) {
-    if (this.busy || this.disposed) return;
-    const original = retry && this.chat.branch.turns.includes(retry) && retry.assistant.status !== "complete"
+  async send(provider: Provider, model: string, retry?: Turn, branch = this.root) {
+    if (!this.canStart(branch)) return;
+    const original = retry && branch.turns.includes(retry) && retry.assistant.status !== "complete"
       ? retry : undefined;
     if (retry && !original) return;
-    const content = (original?.user.content ?? this.chat.draft).trim();
+    const content = (original?.user.content ?? branch.draft).trim();
     if (!content || !model) return;
-    const messages: Request["messages"] = this.chat.branch.turns.filter(turn => turn.assistant.status === "complete")
-      .flatMap(turn => [
-        { role: "user" as const, content: turn.user.content },
-        { role: "assistant" as const, content: turn.assistant.content },
-      ]);
+    const messages = resolveMessages(this.chat, branch);
     messages.push({ role: "user", content });
     const started = Date.now();
     const requestId = randomUUID();
     const turn: Turn = {
-      user: { id: randomUUID(), role: "user", content, createdAt: started },
+      user: { id: randomUUID(), role: "user", content, createdAt: started,
+        ...(branch.forkKind === "revision" && !branch.turns.length ? { revisionOf: branch.anchor?.messageId } : {}) },
       assistant: { id: randomUUID(), role: "assistant", content: "", createdAt: started,
         status: "streaming", requestId, provider: provider.id, model },
     };
     const active = new AbortController();
     const answer = turn.assistant;
-    this.active = active;
-    this.chat.branch.turns.push(turn);
-    if (!original) this.chat.draft = "";
+    this.active.set(branch.id, active);
+    branch.turns.push(turn);
+    if (!original) branch.draft = "";
     this.notify();
     let iterator: AsyncIterator<StreamEvent> | undefined;
     let timeout: ReturnType<typeof setTimeout> | undefined;
@@ -134,7 +211,7 @@ export class ChatController {
       active.abort();
       if (iterator?.return) void Promise.resolve().then(() => iterator?.return?.()).catch(() => undefined);
       await this.flush();
-      this.active = undefined;
+      this.active.delete(branch.id);
       this.notify();
     }
     return turn;

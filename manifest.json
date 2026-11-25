@@ -1,9 +1,9 @@
 {
   "id": "dendrite",
   "name": "Dendrite",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "minAppVersion": "1.11.4",
-  "description": "Local chat history with mock and ChatGPT plan providers.",
+  "description": "Branch chats into parallel pages and explore their history as a graph.",
   "author": "Dendrite contributors",
   "isDesktopOnly": true
 }

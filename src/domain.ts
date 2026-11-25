@@ -4,7 +4,7 @@ export type ReplyStatus = "streaming" | "complete" | "cancelled" | "error" | "in
 export type ErrorCode = "provider" | "timeout" | "auth" | "consent" | "quota" | "storageWrite";
 export type Usage = { input: number; output: number; source: "mock" | "reported" };
 export type Turn = {
-  user: { id: string; role: "user"; content: string; createdAt: number };
+  user: { id: string; role: "user"; content: string; createdAt: number; revisionOf?: string };
   assistant: {
     id: string;
     role: "assistant";
@@ -19,21 +19,46 @@ export type Turn = {
   };
 };
 
-export type Chat = {
-  schemaVersion: 1;
-  conversation: { id: string; rootBranchId: string; createdAt: number };
-  branch: { id: string; conversationId: string; title: string; turns: Turn[] };
+export type Message = Turn["user"] | Turn["assistant"];
+export type Anchor = { messageId: string; revision: 1; start: number; end: number; quote: string };
+export type Merge = {
+  id: string; sourceBranchId: string; sourceTitle: string; anchor: Anchor; snapshot: string; afterTurns: number;
+};
+export type Branch = {
+  id: string;
+  title: string;
+  parentId?: string;
+  forkKind?: "fork" | "revision";
+  anchor?: Anchor;
+  turns: Turn[];
+  merges: Merge[];
   draft: string;
+  archived: boolean;
+};
+export type Scroll = { messageId?: string; offset: number; top: number };
+export type Point = { x: number; y: number };
+export type NodeLayout = Point & { group?: string };
+export type Camera = Point & { scale: number };
+export type Chat = {
+  schemaVersion: 2;
+  conversation: { id: string; rootBranchId: string; createdAt: number };
+  branches: Branch[];
+  ui: {
+    activation: string[];
+    scroll: Record<string, Scroll>;
+    nodes: Record<string, NodeLayout>;
+    camera?: Camera;
+  };
 };
 
 export function newChat(): Chat {
   const id = randomUUID();
   const rootBranchId = randomUUID();
   return {
-    schemaVersion: 1,
+    schemaVersion: 2,
     conversation: { id, rootBranchId, createdAt: Date.now() },
-    branch: { id: rootBranchId, conversationId: id, title: "Dendrite", turns: [] },
-    draft: "",
+    branches: [{ id: rootBranchId, title: "Dendrite", turns: [], draft: "", merges: [], archived: false }],
+    ui: { activation: [rootBranchId], scroll: {}, nodes: {} },
   };
 }
 
@@ -46,17 +71,39 @@ export function record(value: unknown): Record<string, unknown> {
 const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 const statuses = new Set(["streaming", "complete", "cancelled", "error", "interrupted"]);
 const errors = new Set(["provider", "timeout", "auth", "consent", "quota", "storageWrite"]);
-const count = (value: unknown) => typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+const count = (value: unknown): value is number => typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+const coordinate = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value) && Math.abs(value) <= 1e9;
+const object = (value: unknown) => typeof value === "object" && value !== null && !Array.isArray(value);
 
 export function validUsage(value: unknown): value is Usage {
   const { input, output, source } = record(value);
   return count(input) && count(output) && (source === "mock" || source === "reported");
 }
 
+export function anchoredMessage(branch: Branch, messageId: string): Message | undefined {
+  for (const { user, assistant } of branch.turns) {
+    if (user.id === messageId) return user;
+    if (assistant.id === messageId) return assistant;
+  }
+}
+
+export function makeAnchor(message: Message, start = 0, end = message.content.length): Anchor {
+  if (!count(start) || !count(end) || start > end || end > message.content.length
+    || (message.role === "assistant" && message.status === "streaming")) throw new Error("Invalid message anchor");
+  return { messageId: message.id, revision: 1, start, end, quote: message.content.slice(start, end) };
+}
+
 export function parseChat(raw: string): Chat {
-  const chat = record(JSON.parse(raw));
-  const conversation = record(chat.conversation);
-  const branch = record(chat.branch);
+  const source = record(JSON.parse(raw));
+  const conversation = record(source.conversation);
+  const legacy = source.schemaVersion === 1;
+  const oldBranch = record(source.branch);
+  if (legacy && oldBranch.conversationId !== conversation.id) throw new Error("Invalid conversation schema");
+  const branches = legacy ? [{
+    ...oldBranch, title: oldBranch.title === "" || (typeof oldBranch.title === "string" && !oldBranch.title.trim())
+      ? "Dendrite" : oldBranch.title, merges: [], draft: source.draft, archived: false,
+  }] : source.branches;
+  const ui = legacy ? { activation: [conversation.rootBranchId], scroll: {}, nodes: {} } : record(source.ui);
   const ids = new Set<string>();
   function addId(value: unknown): boolean {
     if (typeof value !== "string" || !uuid.test(value) || ids.has(value.toLowerCase())) return false;
@@ -66,23 +113,105 @@ export function parseChat(raw: string): Chat {
   function message(value: Record<string, unknown>, role: string): boolean {
     return addId(value.id) && value.role === role && typeof value.content === "string" && count(value.createdAt);
   }
-  if (chat.schemaVersion !== 1 || typeof chat.draft !== "string"
-    || !addId(conversation.id) || !count(conversation.createdAt) || !addId(branch.id)
-    || conversation.rootBranchId !== branch.id || branch.conversationId !== conversation.id
-    || typeof branch.title !== "string" || !Array.isArray(branch.turns)) {
+  if ((!legacy && source.schemaVersion !== 2) || !addId(conversation.id) || !count(conversation.createdAt)
+    || !Array.isArray(branches) || !Array.isArray(ui.activation) || !object(ui.scroll) || !object(ui.nodes)) {
     throw new Error("Invalid conversation schema");
   }
-  for (const turn of branch.turns) {
-    const { user, assistant } = record(turn);
-    const reply = record(assistant);
-    if (!message(record(user), "user") || !message(reply, "assistant") || !addId(reply.requestId)
-      || typeof reply.status !== "string" || !statuses.has(reply.status)
-      || (reply.provider !== "mock" && reply.provider !== "chatgpt")
-      || typeof reply.model !== "string" || !reply.model
-      || (reply.error !== undefined && (typeof reply.error !== "string" || !errors.has(reply.error)))
-      || (reply.usage !== undefined && !validUsage(reply.usage))) {
-      throw new Error("Invalid message schema");
+  for (const candidate of branches) {
+    const branch = record(candidate);
+    if (!addId(branch.id) || typeof branch.title !== "string" || !branch.title.trim()
+      || typeof branch.draft !== "string" || typeof branch.archived !== "boolean"
+      || !Array.isArray(branch.turns) || !Array.isArray(branch.merges)) throw new Error("Invalid branch schema");
+    for (const turn of branch.turns) {
+      const { user, assistant } = record(turn);
+      const prompt = record(user);
+      const reply = record(assistant);
+      if (!message(prompt, "user") || !message(reply, "assistant") || !addId(reply.requestId)
+        || (prompt.revisionOf !== undefined && (typeof prompt.revisionOf !== "string" || !uuid.test(prompt.revisionOf)))
+        || typeof reply.status !== "string" || !statuses.has(reply.status)
+        || (reply.provider !== "mock" && reply.provider !== "chatgpt")
+        || typeof reply.model !== "string" || !reply.model
+        || (reply.error !== undefined && (typeof reply.error !== "string" || !errors.has(reply.error)))
+        || (reply.usage !== undefined && !validUsage(reply.usage))) throw new Error("Invalid message schema");
     }
   }
-  return chat as Chat;
+  const result = { schemaVersion: 2, conversation, branches, ui } as Chat;
+  if (legacy) {
+    const { id, title, turns, draft, merges, archived } = result.branches[0];
+    result.branches[0] = { id, title, turns, draft, merges, archived };
+  }
+  const byId = new Map(result.branches.map(branch => [branch.id, branch]));
+  const root = byId.get(result.conversation.rootBranchId);
+  if (!root || root.parentId !== undefined || root.forkKind !== undefined || root.anchor !== undefined || root.archived) {
+    throw new Error("Invalid root branch");
+  }
+  function checkAnchor(branch: Branch, value: unknown): Message {
+    const anchor = record(value);
+    const selected = typeof anchor.messageId === "string" ? anchoredMessage(branch, anchor.messageId) : undefined;
+    if (!selected || anchor.revision !== 1 || !count(anchor.start) || !count(anchor.end)
+      || anchor.start > anchor.end || anchor.end > selected.content.length
+      || anchor.quote !== selected.content.slice(anchor.start, anchor.end)
+      || (selected.role === "assistant" && selected.status === "streaming")) throw new Error("Invalid anchor");
+    return selected;
+  }
+  for (const branch of result.branches) {
+    if (branch !== root) {
+      const parent = byId.get(branch.parentId ?? "");
+      if (!parent || (branch.forkKind !== "fork" && branch.forkKind !== "revision")) throw new Error("Invalid parent");
+      const selected = checkAnchor(parent, branch.anchor);
+      if (branch.forkKind === "revision" && selected.role !== "user") throw new Error("Invalid revision");
+    }
+    for (const [index, turn] of branch.turns.entries()) {
+      if (turn.user.revisionOf !== undefined && (index !== 0 || branch.forkKind !== "revision"
+        || turn.user.revisionOf !== branch.anchor?.messageId)) throw new Error("Invalid revision");
+    }
+    let checkpoint = 0;
+    const merged = new Set<string>();
+    for (const candidate of branch.merges) {
+      const merge = record(candidate);
+      const from = typeof merge.sourceBranchId === "string" ? byId.get(merge.sourceBranchId) : undefined;
+      if (!addId(merge.id) || !from || from === branch || typeof merge.sourceTitle !== "string"
+        || typeof merge.snapshot !== "string" || !merge.snapshot.trim()
+        || !count(merge.afterTurns) || merge.afterTurns < checkpoint || merge.afterTurns > branch.turns.length) {
+        throw new Error("Invalid merge");
+      }
+      const selected = checkAnchor(from, merge.anchor);
+      if (merged.has(selected.id)) throw new Error("Duplicate merge");
+      merged.add(selected.id);
+      checkpoint = merge.afterTurns;
+    }
+  }
+  const resolved = new Set([root.id]);
+  for (const branch of result.branches) {
+    const path = new Set<string>();
+    let cursor = branch;
+    while (!resolved.has(cursor.id)) {
+      const parent = byId.get(cursor.parentId ?? "");
+      if (!parent || path.has(cursor.id)) throw new Error("Branch cycle");
+      path.add(cursor.id);
+      cursor = parent;
+    }
+    for (const id of path) resolved.add(id);
+  }
+
+  const { activation, scroll, nodes, camera } = result.ui;
+  if (!activation.length || new Set(activation).size !== activation.length
+    || activation.some(id => !byId.has(id))) throw new Error("Invalid activation");
+  for (const [id, value] of Object.entries(scroll)) {
+    const branch = byId.get(id);
+    const { messageId, offset, top } = record(value);
+    if (!branch || !coordinate(offset) || !coordinate(top) || top < 0
+      || (messageId !== undefined && (typeof messageId !== "string" || !anchoredMessage(branch, messageId)))) {
+      throw new Error("Invalid scroll");
+    }
+  }
+  for (const [id, value] of Object.entries(nodes)) {
+    const { x, y, group } = record(value);
+    if (!byId.has(id) || !coordinate(x) || !coordinate(y) || (group !== undefined && typeof group !== "string")) {
+      throw new Error("Invalid node layout");
+    }
+  }
+  if (camera !== undefined && (!coordinate(camera?.x) || !coordinate(camera?.y)
+    || !Number.isFinite(camera?.scale) || camera.scale < 0.01 || camera.scale > 3)) throw new Error("Invalid camera");
+  return result;
 }
