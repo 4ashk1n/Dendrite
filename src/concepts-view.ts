@@ -40,7 +40,7 @@ export class ConceptDialog extends Modal {
       this.render();
       const { budget, reserve } = this.branch.context ?? defaultContext;
       void this.plugin.askForDraft("concepts", [{ role: "user", content: this.answer.content }],
-        this.cancellation.signal, budget - reserve)
+        this.cancellation.signal, budget - reserve, this.branch)
         .then(raw => {
           if (this.cancellation.signal.aborted) return;
           this.add(parseConceptSuggestions(raw));

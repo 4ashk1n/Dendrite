@@ -21,6 +21,10 @@ import { contextLimits, defaultContext } from "./context-types.ts";
 import { MemoryVault } from "./memory-vault.ts";
 import { MemoryView, memoryViewType } from "./memory-view.ts";
 import type { Request } from "./provider.ts";
+import { collectDraft, DraftToolError, rewriteInstruction, rewriteLimits } from "./draft-tools.ts";
+import { QuotaMonitor } from "./quota.ts";
+import { estimateInput } from "./usage.ts";
+import type { UsageEvent } from "./usage.ts";
 
 export type ContextPreview = { branchId: string; revision: string; provider: Provider["id"];
   request: Request; plan: PreparedContext };
@@ -33,6 +37,7 @@ export default class Dendrite extends Plugin {
   storageFailed = false;
   readonly mock = new MockProvider();
   readonly live: ChatGptProvider = new ChatGptProvider(signal => this.auth.accessToken(signal));
+  readonly quota = new QuotaMonitor(() => this.notify());
   auth!: ChatGptAuth;
   models: Model[] = [];
   model = "";
@@ -110,6 +115,7 @@ export default class Dendrite extends Plugin {
     this.auth?.dispose();
     this.live.dispose();
     this.mock.dispose();
+    this.quota.dispose();
   }
 
   subscribe(listener: () => void) {
@@ -261,34 +267,58 @@ export default class Dendrite extends Plugin {
     return !!turn;
   }
 
-  async askForDraft(purpose: "summary" | "concepts", data: Request["messages"], signal: AbortSignal, budget: number) {
-    if (!this.canSend || this.providerBusy) throw new Error("Provider busy");
+  refreshQuota() {
+    if (!this.unloaded) void this.quota.refresh(this.provider, navigator.onLine, !!this.auth?.account);
+  }
+
+  async askForDraft(purpose: "summary" | "concepts", data: Request["messages"], signal: AbortSignal, budget: number, branch: Branch) {
     const instruction = contextInstructions + (purpose === "concepts"
       ? " Return only a JSON array of up to eight short technical concept names from the selected answer, in its language."
       : " Summarize the supplied history in its language. Preserve decisions, open questions and important facts.");
     const prompt = purpose === "concepts" ? "List the concepts in the selected answer." : "Draft a concise summary of this history.";
     const messages = [...data, { role: "user" as const, content: prompt }];
     if (estimate(instruction) + messages.reduce((sum, item) => sum + estimate(item.content), 0) > budget) {
-      throw new Error("Context budget");
+      throw new DraftToolError("draftFailed");
     }
+    return this.runAuxiliary(branch, purpose, instruction, messages, contextLimits.noteBytes, signal);
+  }
+
+  async rewritePrompt(branch: Branch, original: string, signal: AbortSignal) {
+    if (!original.trim() || Buffer.byteLength(original) > rewriteLimits.inputBytes) throw new DraftToolError("rewriteTooLong");
+    return this.runAuxiliary(branch, "rewrite", rewriteInstruction, [{ role: "user", content: original }], rewriteLimits.outputBytes, signal);
+  }
+
+  private async runAuxiliary(branch: Branch, purpose: NonNullable<Request["purpose"]>, instruction: string,
+    messages: Request["messages"], maxOutput: number, signal: AbortSignal) {
+    const controller = this.controller;
+    if (!controller || branch.archived || !this.canSend || this.providerBusy) throw new DraftToolError("draftFailed");
+    signal.throwIfAborted();
     const operation = this.auxiliary = new AbortController();
-    this.notify();
     const scoped = AbortSignal.any([signal, operation.signal, AbortSignal.timeout(120_000)]);
     const provider = this.provider;
-    let result = "";
+    const request: Request = { requestId: randomUUID(), model: provider.id === "mock" ? "mock" : this.model,
+      mode: "chat", instructions: instruction, purpose, messages };
+    const event: UsageEvent = { requestId: request.requestId, timestamp: Date.now(), branchId: branch.id, model: request.model,
+      provider: provider.id, purpose, status: "streaming", estimate: { input: estimateInput(request) } };
+    controller.addAuxiliaryUsage(event);
+    let dispatched = false;
     try {
-      for await (const event of provider.stream({ requestId: randomUUID(), model: provider.id === "mock" ? "mock" : this.model,
-        mode: "chat", instructions: instruction, purpose, messages }, scoped)) {
-        if (event.type === "delta") result += event.text;
-        if (Buffer.byteLength(result) > contextLimits.noteBytes) throw new Error("Draft too large");
-        if (event.type === "error") throw new ProviderError(event.code);
-        if (event.type === "complete") return result;
-      }
-      throw new Error("Incomplete draft");
+      if (!(await controller.flush())) throw new ProviderError("storageWrite");
+      scoped.throwIfAborted();
+      dispatched = true;
+      const result = await collectDraft(provider, request, scoped, maxOutput, partial => {
+        if (partial.text) event.estimate!.output = estimate(partial.text);
+        if (partial.usage) event.usage = partial.usage;
+      });
+      event.status = "complete";
+      return result;
+    } catch (error) {
+      event.status = this.unloaded ? "interrupted" : signal.aborted ? "cancelled" : "error";
+      throw error instanceof DOMException && error.name === "TimeoutError" ? new DraftToolError("timeout") : error;
     } finally {
       operation.abort();
       this.auxiliary = undefined;
-      this.notify();
+      await controller.finishAuxiliaryUsage(event, dispatched);
     }
   }
 

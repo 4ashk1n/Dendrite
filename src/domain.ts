@@ -1,10 +1,12 @@
 import { randomUUID } from "node:crypto";
 import { contextLimits, modes, scopedPath } from "./context-types.ts";
 import type { ContextSettings, Summary } from "./context-types.ts";
+import { usagePurposes } from "./usage.ts";
+import type { TokenEstimate, UsageAttempt, UsageEvent } from "./usage.ts";
 
 export type ReplyStatus = "streaming" | "complete" | "cancelled" | "error" | "interrupted";
 export type ErrorCode = "provider" | "timeout" | "auth" | "consent" | "quota" | "storageWrite";
-export type Usage = { input: number; output: number; source: "mock" | "reported" };
+export type Usage = { input: number; output: number; source: "mock" | "reported"; cached?: number; reasoning?: number };
 export type Turn = {
   user: { id: string; role: "user"; content: string; createdAt: number; revisionOf?: string };
   assistant: {
@@ -18,6 +20,7 @@ export type Turn = {
     model: string;
     error?: ErrorCode;
     usage?: Usage;
+    usageAttempt?: UsageAttempt;
   };
 };
 
@@ -48,6 +51,7 @@ export type Chat = {
   schemaVersion: 2;
   conversation: { id: string; rootBranchId: string; createdAt: number; projectId?: string };
   branches: Branch[];
+  auxiliaryUsage?: UsageEvent[];
   ui: {
     activation: string[];
     scroll: Record<string, Scroll>;
@@ -82,8 +86,20 @@ const coordinate = (value: unknown): value is number => typeof value === "number
 const object = (value: unknown) => typeof value === "object" && value !== null && !Array.isArray(value);
 
 export function validUsage(value: unknown): value is Usage {
-  const { input, output, source } = record(value);
-  return count(input) && count(output) && (source === "mock" || source === "reported");
+  const { input, output, source, cached, reasoning } = record(value);
+  return count(input) && count(output) && (source === "mock" || source === "reported")
+    && (cached === undefined || (count(cached) && cached <= input))
+    && (reasoning === undefined || (count(reasoning) && reasoning <= output));
+}
+
+function validEstimate(value: unknown): value is TokenEstimate {
+  const { input, output } = record(value);
+  return count(input) && (output === undefined || count(output));
+}
+
+function validUsageAttempt(value: unknown): value is UsageAttempt {
+  const { dispatched, estimate } = record(value);
+  return typeof dispatched === "boolean" && (estimate === undefined || validEstimate(estimate));
 }
 
 export function anchoredMessage(branch: Branch, messageId: string): Message | undefined {
@@ -163,7 +179,8 @@ export function parseChat(raw: string): Chat {
         || (reply.provider !== "mock" && reply.provider !== "chatgpt")
         || typeof reply.model !== "string" || !reply.model
         || (reply.error !== undefined && (typeof reply.error !== "string" || !errors.has(reply.error)))
-        || (reply.usage !== undefined && !validUsage(reply.usage))) throw new Error("Invalid message schema");
+        || (reply.usage !== undefined && !validUsage(reply.usage))
+        || (reply.usageAttempt !== undefined && !validUsageAttempt(reply.usageAttempt))) throw new Error("Invalid message schema");
     }
   }
   const result = { schemaVersion: 2, conversation, branches, ui } as Chat;
@@ -172,6 +189,20 @@ export function parseChat(raw: string): Chat {
     result.branches[0] = { id, title, turns, draft, merges, archived };
   }
   const byId = new Map(result.branches.map(branch => [branch.id, branch]));
+  if (source.auxiliaryUsage !== undefined) {
+    if (!Array.isArray(source.auxiliaryUsage)) throw new Error("Invalid usage schema");
+    for (const entry of source.auxiliaryUsage) {
+      const data = record(entry);
+      if (!addId(data.requestId) || typeof data.branchId !== "string" || !byId.has(data.branchId)
+        || !count(data.timestamp) || data.timestamp > 8.64e15 || typeof data.model !== "string" || !data.model
+        || (data.provider !== "chatgpt" && data.provider !== "mock")
+        || !usagePurposes.some(purpose => purpose !== "chat" && purpose === data.purpose)
+        || typeof data.status !== "string" || !statuses.has(data.status)
+        || (data.usage !== undefined && !validUsage(data.usage))
+        || (data.estimate !== undefined && !validEstimate(data.estimate))) throw new Error("Invalid usage event");
+    }
+    result.auxiliaryUsage = source.auxiliaryUsage as UsageEvent[];
+  }
   const root = byId.get(result.conversation.rootBranchId);
   if (!root || root.parentId !== undefined || root.forkKind !== undefined || root.anchor !== undefined || root.archived) {
     throw new Error("Invalid root branch");

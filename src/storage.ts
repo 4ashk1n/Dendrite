@@ -75,6 +75,12 @@ export class ChatStore {
         changed = true;
       }
     }
+    for (const event of chat.auxiliaryUsage ?? []) {
+      if (event.status === "streaming") {
+        event.status = "interrupted";
+        changed = true;
+      }
+    }
     if (changed || migration) await this.save(chat);
     return chat;
   }

@@ -4,8 +4,11 @@ import { scopedPath } from "./context-types.ts";
 import type { ContextSettings, Summary } from "./context-types.ts";
 import type { Branch, Camera, Chat, ErrorCode, NodeLayout, Scroll, Turn } from "./domain.ts";
 import { movedPath } from "./memory.ts";
+import { estimate } from "./context.ts";
 import { ProviderError } from "./provider.ts";
 import type { Provider, Request, StreamEvent } from "./provider.ts";
+import { estimateInput } from "./usage.ts";
+import type { UsageEvent } from "./usage.ts";
 
 export class ChatController {
   private listeners = new Set<() => void>();
@@ -14,6 +17,7 @@ export class ChatController {
   private disposed = false;
   saveFailed = false;
   graphVersion = 0;
+  usageVersion = 0;
 
   constructor(
     readonly chat: Chat,
@@ -40,6 +44,31 @@ export class ChatController {
 
   private notify() {
     for (const listener of this.listeners) listener();
+  }
+
+  addAuxiliaryUsage(event: UsageEvent) {
+    if (this.hasRequest(event.requestId)) return false;
+    const events = this.chat.auxiliaryUsage ??= [];
+    events.push(event);
+    this.usageChanged();
+    return true;
+  }
+
+  private hasRequest(id: string) {
+    return this.chat.auxiliaryUsage?.some(item => item.requestId === id)
+      || this.chat.branches.some(branch => branch.turns.some(turn => turn.assistant.requestId === id));
+  }
+
+  finishAuxiliaryUsage(event: UsageEvent, dispatched: boolean) {
+    if (!dispatched) this.chat.auxiliaryUsage = this.chat.auxiliaryUsage?.filter(item => item !== event);
+    this.usageChanged();
+    return this.flush();
+  }
+
+  private usageChanged() {
+    this.usageVersion++;
+    this.scheduleSave();
+    this.notify();
   }
 
   setDraft(draft: string, branch = this.root) {
@@ -203,15 +232,17 @@ export class ChatController {
     if (retry && !original) return;
     const content = (original?.user.content ?? branch.draft).trim();
     if (!content || !model) return;
-    if (prepared && (prepared.messages.at(-1)?.content !== content || prepared.model !== model)) return;
+    if (prepared && (prepared.messages.at(-1)?.content !== content || prepared.model !== model
+      || this.hasRequest(prepared.requestId))) return;
     const messages = prepared?.messages ?? [...resolveMessages(this.chat, branch), { role: "user" as const, content }];
     const started = Date.now();
     const requestId = prepared?.requestId ?? randomUUID();
+    const request = prepared ?? { requestId, model, mode: "chat", messages } satisfies Request;
     const turn: Turn = {
       user: { id: randomUUID(), role: "user", content, createdAt: started,
         ...(branch.forkKind === "revision" && !branch.turns.length ? { revisionOf: branch.anchor?.messageId } : {}) },
       assistant: { id: randomUUID(), role: "assistant", content: "", createdAt: started,
-        status: "streaming", requestId, provider: provider.id, model },
+        status: "streaming", requestId, provider: provider.id, model, usageAttempt: { dispatched: false } },
     };
     const active = new AbortController();
     const answer = turn.assistant;
@@ -230,7 +261,9 @@ export class ChatController {
         abort = () => reject(active.signal.reason);
         active.signal.addEventListener("abort", abort, { once: true });
       });
-      iterator = provider.stream(prepared ?? { requestId, model, mode: "chat", messages }, active.signal)[Symbol.asyncIterator]();
+      answer.usageAttempt = { dispatched: true, estimate: { input: estimateInput(request) } };
+      this.usageChanged();
+      iterator = provider.stream(request, active.signal)[Symbol.asyncIterator]();
       while (true) {
         const result = await Promise.race([iterator.next(), aborted]);
         active.signal.throwIfAborted();
@@ -260,8 +293,10 @@ export class ChatController {
       if (abort) active.signal.removeEventListener("abort", abort);
       active.abort();
       if (iterator?.return) void Promise.resolve().then(() => iterator?.return?.()).catch(() => undefined);
+      if (answer.usageAttempt?.estimate && answer.content) answer.usageAttempt.estimate.output = estimate(answer.content);
       await this.flush();
       this.active.delete(branch.id);
+      this.usageVersion++;
       this.notify();
     }
     return turn;

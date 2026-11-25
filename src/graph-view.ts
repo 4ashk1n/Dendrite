@@ -6,6 +6,7 @@ import { graphProjection } from "./graph.ts";
 import type { GraphEdge, GraphNode } from "./graph.ts";
 import { t } from "./i18n.ts";
 import type Dendrite from "./main.ts";
+import { UsageBar } from "./usage-view.ts";
 
 export const graphViewType = "dendrite-graph";
 type Drag = { id?: string; pointer: number; start: Point; origin: Point; point: Point; moved: boolean };
@@ -26,6 +27,7 @@ export class GraphView extends ItemView {
   private projection?: ReturnType<typeof graphProjection>;
   private readonly nodeEls = new Map<string, HTMLButtonElement>();
   private readonly edgeEls = new Map<string, HTMLElement>();
+  private usage?: UsageBar;
 
   constructor(leaf: WorkspaceLeaf, private readonly plugin: Dendrite) { super(leaf); }
 
@@ -55,6 +57,7 @@ export class GraphView extends ItemView {
     this.stage.setAttribute("aria-label", t("graphViewport"));
     this.stage.tabIndex = 0;
     this.scene = this.stage.createDiv("dendrite-graph-scene");
+    this.usage = this.addChild(new UsageBar(contentEl.createDiv(), this.plugin));
     this.version = -1;
     this.camera = this.plugin.controller?.chat.ui.camera;
     this.listeners = new AbortController();
@@ -90,6 +93,7 @@ export class GraphView extends ItemView {
 
   async onClose() {
     this.unsubscribe?.();
+    if (this.usage) this.removeChild(this.usage);
     this.listeners?.abort();
     this.observer?.disconnect();
     this.nodeEls.clear();

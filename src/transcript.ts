@@ -9,6 +9,7 @@ import { safeMarkdown } from "./markdown.ts";
 import { ConceptDialog } from "./concepts-view.ts";
 import { ContextInspector } from "./context-view.ts";
 import { defaultContext } from "./context-types.ts";
+import { RewriteDialog } from "./rewrite-view.ts";
 
 type MessageRow = {
   article: HTMLElement;
@@ -32,6 +33,7 @@ export class Transcript extends Component {
   private readonly send: HTMLButtonElement;
   private readonly cancel: HTMLButtonElement;
   private readonly inspector: HTMLButtonElement;
+  private readonly rewrite: HTMLButtonElement;
   private readonly rows = new Map<string, MessageRow>();
   private readonly replies = new Map<string, ReplyRow>();
   private readonly merges = new Set<string>();
@@ -71,6 +73,7 @@ export class Transcript extends Component {
     this.send = commands.createEl("button", { text: t("send"), attr: { type: "submit" }, cls: "mod-cta" });
     this.cancel = actionButton(commands, t("cancel"), () => controller.cancel(branch));
     this.inspector = actionButton(commands, t("contextInspector"), () => new ContextInspector(plugin, branch).open());
+    this.rewrite = actionButton(commands, t("rewrite"), () => new RewriteDialog(plugin, branch, this.rewrite).open());
 
     const signal = this.listeners.signal;
     form.addEventListener("submit", event => {
@@ -144,6 +147,7 @@ export class Transcript extends Component {
     this.cancel.disabled = !controller.isBusy(branch);
     const label = t("contextInspector") + " · " + t((branch.context ?? defaultContext).mode);
     this.inspector.disabled = branch.archived;
+    this.rewrite.disabled = branch.archived || !branch.draft.trim();
     if (this.inspector.textContent !== label) this.inspector.setText(label);
 
     const structure = controller.graphVersion !== this.graphVersion;

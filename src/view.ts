@@ -7,6 +7,7 @@ import type { Anchor } from "./domain.ts";
 import { t } from "./i18n.ts";
 import type Dendrite from "./main.ts";
 import { Transcript } from "./transcript.ts";
+import { UsageBar } from "./usage-view.ts";
 
 export const viewType = "dendrite-chat";
 
@@ -23,6 +24,7 @@ export class ChatView extends ItemView {
   private stackKey = "";
   private narrow = true;
   private mounted = false;
+  private usage?: UsageBar;
 
   constructor(leaf: WorkspaceLeaf, private readonly plugin: Dendrite) { super(leaf); }
 
@@ -55,6 +57,7 @@ export class ChatView extends ItemView {
     const book = root.createDiv("dendrite-book");
     this.stack = book.createEl("nav", { cls: "dendrite-stack", attr: { "aria-label": t("branchStack") } });
     this.pages = book.createDiv("dendrite-pages");
+    this.usage = this.addChild(new UsageBar(root.createDiv(), this.plugin));
     this.providerKey = "";
     this.stackKey = "";
     this.narrow = root.getBoundingClientRect().width < 760;
@@ -74,6 +77,7 @@ export class ChatView extends ItemView {
     this.mounted = false;
     this.observer?.disconnect();
     this.unsubscribe?.();
+    if (this.usage) this.removeChild(this.usage);
     for (const transcript of this.transcripts.values()) this.removeChild(transcript);
     this.transcripts.clear();
     this.plugin.releaseBook(this);

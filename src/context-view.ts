@@ -71,7 +71,7 @@ class SummaryDialog extends Modal {
       status.setText(t("planning"));
       const settings = this.branch.context ?? defaultContext;
       const data = history.slice(0, count).map(item => ({ role: "user" as const, content: JSON.stringify(item) }));
-      void this.plugin.askForDraft("summary", data, this.cancellation.signal, settings.budget - settings.reserve)
+      void this.plugin.askForDraft("summary", data, this.cancellation.signal, settings.budget - settings.reserve, this.branch)
         .then(result => { if (!this.cancellation.signal.aborted) { summary.value = result; status.empty(); } })
         .catch(() => { if (!this.cancellation.signal.aborted) status.setText(t("draftFailed")); })
         .finally(() => { draft.disabled = submit.disabled = false; });

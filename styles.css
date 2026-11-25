@@ -302,3 +302,73 @@
 }
 .dendrite-concept-choice label select { margin-inline-start: var(--size-4-1); }
 .dendrite-concepts-list { margin-block: var(--size-4-2); }
+.dendrite-usage-bar {
+  --dendrite-usage-reported: var(--color-cyan);
+  --dendrite-usage-estimated: var(--color-orange);
+  --dendrite-usage-mock: var(--color-purple);
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: var(--size-4-2);
+  border-top: 1px solid var(--background-modifier-border);
+  padding-top: var(--size-4-1);
+}
+.dendrite-usage-control { position: relative; }
+.dendrite-usage-control > button {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  height: 36px;
+  min-width: 36px;
+  padding: 2px 4px;
+  background: transparent;
+  box-shadow: none;
+}
+.dendrite-usage-control > button:focus-visible {
+  outline: 2px solid var(--interactive-accent);
+}
+.dendrite-quota-ring {
+  display: inline-grid;
+  place-items: center;
+  box-sizing: border-box;
+  width: 30px;
+  height: 30px;
+  border: 3px solid var(--background-modifier-border);
+  border-radius: 50%;
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+}
+.dendrite-quota-ring.is-known {
+  border: none;
+  background: conic-gradient(var(--interactive-accent) var(--dendrite-quota-percent),
+    var(--background-modifier-border) 0);
+  mask: radial-gradient(transparent 56%, black 60%);
+}
+.dendrite-usage-spark canvas { width: 112px; height: 28px; }
+.dendrite-usage-popover {
+  position: absolute;
+  z-index: 5;
+  inset-inline-start: 0;
+  bottom: 100%;
+  width: max-content;
+  max-width: min(330px, 76vw);
+  max-height: min(52vh, 390px);
+  overflow: auto;
+  padding: var(--size-4-3);
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-m);
+  background: var(--background-primary);
+  box-shadow: var(--shadow-s);
+  font-size: var(--font-ui-small);
+  overflow-wrap: anywhere;
+}
+.dendrite-quota-window,
+.dendrite-usage-counts,
+.dendrite-usage-event {
+  padding-block: var(--size-4-1);
+  border-top: 1px solid var(--background-modifier-border);
+}
+.dendrite-usage-counts { padding-inline-start: var(--size-4-1); border-inline-start: 2px solid transparent; }
+.dendrite-usage-counts.measurement-reported { border-inline-start-color: var(--dendrite-usage-reported); }
+.dendrite-usage-counts.measurement-estimated { border-inline-start-color: var(--dendrite-usage-estimated); }
+.dendrite-usage-counts.measurement-mock { border-inline-start-color: var(--dendrite-usage-mock); }

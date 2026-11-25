@@ -1,12 +1,13 @@
 import { setTimeout as delay } from "node:timers/promises";
 import type { ErrorCode, Usage } from "./domain.ts";
+import type { QuotaSnapshot, UsagePurpose } from "./usage.ts";
 
 export type Request = {
   requestId: string;
   model: string;
   mode: "chat";
   instructions?: string;
-  purpose?: "concepts" | "summary";
+  purpose?: Exclude<UsagePurpose, "chat">;
   messages: { role: "user" | "assistant"; content: string }[];
 };
 export type Model = { id: string; label: string };
@@ -20,6 +21,7 @@ export interface Provider {
   id: "mock" | "chatgpt";
   capabilities(): { modelSelection: boolean; effort: boolean; quota: boolean };
   getModels(signal: AbortSignal): Promise<Model[]>;
+  getQuota?(signal: AbortSignal): Promise<QuotaSnapshot>;
   stream(request: Request, signal: AbortSignal): AsyncIterable<StreamEvent>;
   dispose(): void;
 }
@@ -32,19 +34,37 @@ export class ProviderError extends Error {
 
 export class MockProvider implements Provider {
   readonly id = "mock";
-  constructor(private readonly chunkDelay = 180) {}
-  capabilities() { return { modelSelection: false, effort: false, quota: false }; }
+  constructor(private readonly chunkDelay = 180, private readonly now = Date.now) {}
+  capabilities() { return { modelSelection: false, effort: false, quota: true }; }
   async getModels() { return [{ id: "mock", label: "Mock" }]; }
   dispose() {}
+
+  async getQuota(signal: AbortSignal): Promise<QuotaSnapshot> {
+    signal.throwIfAborted();
+    const updatedAt = this.now();
+    const day = 24 * 60 * 60 * 1000;
+    const windows = [5 * day / 24, 7 * day].map((durationMs, index) => ({
+      id: String(index), durationMs, remaining: index ? 74 : 28, total: index ? 100 : 40,
+      resetsAt: (Math.floor(updatedAt / durationMs) + 1) * durationMs, unit: "requests" as const,
+    }));
+    return { state: "available", source: "mock", updatedAt, windows };
+  }
 
   async *stream(request: Request, signal: AbortSignal): AsyncGenerator<StreamEvent> {
     const prompt = request.messages.at(-1)?.content;
     if (request.purpose) {
       await delay(this.chunkDelay, undefined, { signal });
-      const source = request.messages.slice(0, -1).map(message => message.content).join("\n");
+      const source = request.purpose === "rewrite" ? prompt ?? ""
+        : request.messages.slice(0, -1).map(message => message.content).join("\n");
       const words = [...new Set(source.match(/[\p{L}][\p{L}0-9-]{3,}/gu) ?? [])].slice(0, 6);
-      yield { type: "delta", text: request.purpose === "concepts"
-        ? JSON.stringify(words) : source.slice(0, 500) };
+      if (request.purpose === "rewrite" && source.trim() === "/error") {
+        yield { type: "error", code: "provider" };
+        return;
+      }
+      const text = request.purpose === "concepts" ? JSON.stringify(words)
+        : request.purpose === "rewrite" ? source.trim().replace(/[ \t]+/gu, " ") : source.slice(0, 500);
+      yield { type: "delta", text };
+      yield { type: "usage", usage: { input: 8, output: 12, cached: 0, reasoning: 0, source: "mock" } };
       yield { type: "complete" };
       return;
     }
@@ -60,7 +80,7 @@ export class MockProvider implements Provider {
       }
       yield { type: "delta", text: chunk };
     }
-    yield { type: "usage", usage: { input: 12, output: 24, source: "mock" } };
+    yield { type: "usage", usage: { input: 12, output: 24, cached: 3, reasoning: 4, source: "mock" } };
     yield { type: "complete" };
   }
 }

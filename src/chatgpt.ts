@@ -12,6 +12,18 @@ export function responsesPayload(request: Request) {
     input: request.messages, store: false, stream: true };
 }
 
+export function responsesUsage(value: unknown) {
+  const usage = record(value);
+  const cached = record(usage.input_tokens_details).cached_tokens;
+  const reasoning = record(usage.output_tokens_details).reasoning_tokens;
+  const counts = { input: usage.input_tokens, output: usage.output_tokens, source: "reported" };
+  if (!validUsage(counts)) return;
+  return { ...counts,
+    ...(typeof cached === "number" && Number.isSafeInteger(cached) && cached >= 0 && cached <= counts.input ? { cached } : {}),
+    ...(typeof reasoning === "number" && Number.isSafeInteger(reasoning) && reasoning >= 0 && reasoning <= counts.output ? { reasoning } : {}),
+  };
+}
+
 export function ensureOk(response: Response) {
   if (response.ok) return;
   void response.body?.cancel().catch(() => undefined);
@@ -95,15 +107,16 @@ export class ChatGptProvider implements Provider {
         && typeof event.delta === "string") {
         yield { type: "delta", text: event.delta };
       }
+      if (["response.completed", "response.failed", "response.incomplete"].includes(String(event.type))) {
+        const usage = responsesUsage(record(event.response).usage);
+        if (usage) yield { type: "usage", usage };
+      }
       if (["error", "response.failed", "response.incomplete"].includes(String(event.type))) {
         const code = event.code ?? record(record(event.response).error).code;
         yield { type: "error", code: code === "rate_limit_exceeded" || code === "insufficient_quota" ? "quota" : "provider" };
         return;
       }
       if (event.type === "response.completed") {
-        const usage = record(record(event.response).usage);
-        const normalized = { input: usage.input_tokens, output: usage.output_tokens, source: "reported" };
-        if (validUsage(normalized)) yield { type: "usage", usage: normalized };
         yield { type: "complete" };
         return;
       }
