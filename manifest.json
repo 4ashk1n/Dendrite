@@ -1,0 +1,9 @@
+{
+  "id": "dendrite",
+  "name": "Dendrite",
+  "version": "0.1.0",
+  "minAppVersion": "1.11.4",
+  "description": "Local chat history with mock and ChatGPT plan providers.",
+  "author": "Dendrite contributors",
+  "isDesktopOnly": true
+}

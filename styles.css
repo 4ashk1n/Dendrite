@@ -1,0 +1,54 @@
+.dendrite {
+  display: flex;
+  flex-direction: column;
+  gap: var(--size-4-3);
+  height: 100%;
+}
+.dendrite-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--size-4-2);
+}
+.dendrite-controls select {
+  max-width: 100%;
+}
+.dendrite-controls small {
+  flex-basis: 100%;
+  color: var(--text-muted);
+}
+.dendrite [hidden] {
+  display: none;
+}
+.dendrite-transcript {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+.dendrite-message {
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-m);
+  margin-bottom: var(--size-4-2);
+  padding: var(--size-4-3);
+  overflow-wrap: anywhere;
+}
+.dendrite-message small {
+  color: var(--text-muted);
+  margin-inline-end: var(--size-4-2);
+}
+.dendrite-markdown {
+  white-space: pre-wrap;
+}
+.dendrite-markdown p {
+  margin-block: var(--size-4-2);
+}
+.dendrite-markdown pre {
+  overflow-x: auto;
+}
+.dendrite-composer textarea {
+  display: block;
+  width: 100%;
+  margin-bottom: var(--size-4-2);
+  resize: vertical;
+  min-height: 3em;
+}

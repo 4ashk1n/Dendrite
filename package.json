@@ -1,0 +1,20 @@
+{
+  "name": "obsidian-llm-memory-graph",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint src tests",
+    "test": "node --experimental-transform-types --experimental-default-type=module --disable-warning=ExperimentalWarning --test tests/*.test.ts",
+    "build": "esbuild src/main.ts --bundle --platform=node --target=es2022 --format=cjs --external:obsidian --external:electron --outfile=main.js"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.39.1",
+    "@types/node": "^22.0.0",
+    "esbuild": "^0.25.0",
+    "eslint": "^9.39.1",
+    "obsidian": "^1.11.4",
+    "typescript": "~5.9.3",
+    "typescript-eslint": "^8.48.0"
+  }
+}
