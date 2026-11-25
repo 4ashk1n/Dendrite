@@ -1,8 +1,9 @@
+import { randomUUID } from "node:crypto";
 import { shell } from "electron";
 import { FileSystemAdapter, Notice, Plugin, PluginSettingTab, Setting } from "obsidian";
 import type { App, WorkspaceLeaf } from "obsidian";
 import { ChatController } from "./controller.ts";
-import { record } from "./domain.ts";
+import { anchoredMessage, isId, makeAnchor, record } from "./domain.ts";
 import type { Anchor, Branch, Turn } from "./domain.ts";
 import { t } from "./i18n.ts";
 import { ChatGptProvider } from "./chatgpt.ts";
@@ -13,11 +14,22 @@ import { ChatStore, folderParts } from "./storage.ts";
 import { ChatView, viewType } from "./view.ts";
 import { GraphView, graphViewType } from "./graph-view.ts";
 import { canvasProjection } from "./graph.ts";
+import { resolveHistory } from "./branches.ts";
+import { buildContext, contextInstructions, estimate } from "./context.ts";
+import type { PreparedContext } from "./context.ts";
+import { contextLimits, defaultContext } from "./context-types.ts";
+import { MemoryVault } from "./memory-vault.ts";
+import { MemoryView, memoryViewType } from "./memory-view.ts";
+import type { Request } from "./provider.ts";
+
+export type ContextPreview = { branchId: string; revision: string; provider: Provider["id"];
+  request: Request; plan: PreparedContext };
 
 export default class Dendrite extends Plugin {
   folder = "Dendrite";
   concurrency = 2;
   controller?: ChatController;
+  memory?: MemoryVault;
   storageFailed = false;
   readonly mock = new MockProvider();
   readonly live: ChatGptProvider = new ChatGptProvider(signal => this.auth.accessToken(signal));
@@ -31,9 +43,14 @@ export default class Dendrite extends Plugin {
   private unsubscribeChat?: () => void;
   private book?: ChatView;
   private store?: ChatStore;
+  private readonly preparing = new Set<string>();
+  private auxiliary?: AbortController;
 
   get provider(): Provider { return this.liveSelected ? this.live : this.mock; }
-  get canSend() { return !this.connection && (!this.liveSelected || (!!this.auth.account && this.models.length > 0)); }
+  get canSend() { return !this.unloaded && !this.connection && !this.auxiliary
+    && (!this.liveSelected || (!!this.auth.account && this.models.length > 0)); }
+  get providerBusy() { return !!this.controller?.busy || !!this.auxiliary || this.preparing.size > 0; }
+  canSendBranch(branch: Branch) { return this.canSend && !this.preparing.has(branch.id) && !!this.controller?.canStart(branch); }
 
   async onload() {
     const { folder, concurrency } = record(await this.loadData());
@@ -47,9 +64,18 @@ export default class Dendrite extends Plugin {
     }, url => shell.openExternal(url));
     this.registerView(viewType, leaf => new ChatView(leaf, this));
     this.registerView(graphViewType, leaf => new GraphView(leaf, this));
+    this.registerView(memoryViewType, leaf => new MemoryView(leaf, this));
     this.addCommand({ id: "open-chat", name: t("name"), callback: () => { void this.openChat(); } });
     this.addRibbonIcon("message-square", t("name"), () => { void this.openChat(); });
     this.addCommand({ id: "open-graph", name: t("graph"), callback: () => { void this.openGraph(); } });
+    this.addCommand({ id: "open-memory", name: t("memory"), callback: () => { void this.openMemory(); } });
+    this.registerObsidianProtocolHandler("dendrite", params => {
+      const branch = isId(params.branch) ? this.controller?.branch(params.branch) : undefined;
+      if (!branch) return;
+      const source = isId(params.message) ? anchoredMessage(branch, params.message) : undefined;
+      const anchor = source && (source.role !== "assistant" || source.status !== "streaming") ? makeAnchor(source) : undefined;
+      void this.openChat(branch, anchor);
+    });
     this.addSettingTab(new HistorySettings(this.app, this));
     try {
       const adapter = this.app.vault.adapter;
@@ -59,6 +85,14 @@ export default class Dendrite extends Plugin {
       if (this.unloaded) return;
       this.store = store;
       this.controller = new ChatController(chat, store, undefined, this.concurrency);
+      const memory = this.memory = new MemoryVault(this.app, adapter.getBasePath(), this.folder.trim());
+      this.registerEvent(this.app.metadataCache.on("changed", file => memory.indexChanged(file.path)));
+      this.registerEvent(this.app.metadataCache.on("resolved", () => memory.notify()));
+      this.registerEvent(this.app.vault.on("delete", file => memory.indexChanged(file.path)));
+      this.registerEvent(this.app.vault.on("rename", (file, oldPath) => {
+        memory.handleRename(oldPath, file.path);
+        this.controller?.noteRenamed(oldPath, file.path);
+      }));
       this.unsubscribeChat = this.controller.subscribe(() => this.notify());
     } catch {
       this.storageFailed = true;
@@ -72,6 +106,7 @@ export default class Dendrite extends Plugin {
     this.listeners.clear();
     this.controller?.dispose();
     this.connection?.abort();
+    this.auxiliary?.abort();
     this.auth?.dispose();
     this.live.dispose();
     this.mock.dispose();
@@ -106,6 +141,7 @@ export default class Dendrite extends Plugin {
   }
 
   async openGraph() { await this.openView(graphViewType); }
+  async openMemory() { await this.openView(memoryViewType); }
 
   private async openView(type: string, primary?: WorkspaceLeaf) {
     const workspace = this.app.workspace;
@@ -132,7 +168,7 @@ export default class Dendrite extends Plugin {
   }
 
   async connect(different = false) {
-    if (this.connection || this.controller?.busy) return;
+    if (this.connection || this.providerBusy) return;
     const operation = new AbortController();
     this.connection = operation;
     this.notify();
@@ -151,7 +187,7 @@ export default class Dendrite extends Plugin {
   }
 
   async disconnect() {
-    if (this.connection || this.controller?.busy) return;
+    if (this.connection || this.providerBusy) return;
     const operation = new AbortController();
     this.connection = operation;
     this.models = [];
@@ -167,12 +203,91 @@ export default class Dendrite extends Plugin {
     }
   }
 
-  async send(retry?: Turn, branch = this.controller?.selected) {
-    if (!this.canSend || !branch) return;
+  private contextState(branch: Branch, retry?: Turn) {
+    const chat = this.controller!.chat;
+    const prompt = (retry?.user.content ?? branch.draft).trim();
+    const history = resolveHistory(chat, branch);
+    const settings = branch.context ?? defaultContext;
+    const projectId = chat.conversation.projectId;
+    const provider = this.provider.id;
+    const model = provider === "mock" ? "mock" : this.model;
+    const revision = JSON.stringify([prompt, history, settings, branch.summary, projectId, provider, model]);
+    return { revision, history, prompt, settings, projectId, provider, model };
+  }
+
+  async preview(branch: Branch, retry?: Turn): Promise<ContextPreview> {
+    const { revision, history, prompt, settings, projectId, provider, model } = this.contextState(branch, retry);
+    const summary = branch.summary;
+    const quote = branch.forkKind === "fork" ? branch.anchor : undefined;
+    const sources = await this.memory?.contextSources(prompt || quote?.quote || "", settings, projectId);
+    const plan = buildContext({ prompt, history, settings, summary, quote, sources });
+    return { branchId: branch.id, revision, provider, plan, request: {
+      requestId: randomUUID(), mode: "chat", model, messages: plan.messages, instructions: plan.instructions,
+    } };
+  }
+
+  async send(retry?: Turn, branch = this.controller?.selected, inspected?: ContextPreview, onStart?: () => void) {
+    if (!branch || !this.canSendBranch(branch)) return false;
+    this.preparing.add(branch.id);
+    this.notify();
+    let preview: ContextPreview;
+    try {
+      preview = inspected ?? await this.preview(branch, retry);
+      if (preview.branchId !== branch.id || preview.revision !== this.contextState(branch, retry).revision) {
+        new Notice(t("previewChanged"));
+        return false;
+      }
+      if (preview.plan.overflow) {
+        new Notice(t("contextOverflow"));
+        return false;
+      }
+      if (!preview.plan.prompt) return false;
+    } catch {
+      new Notice(t("contextFailed"));
+      return false;
+    } finally {
+      this.preparing.delete(branch.id);
+      this.notify();
+    }
+    if (!this.canSendBranch(branch)) return false;
     const provider = this.provider;
-    const turn = await this.controller?.send(provider, provider.id === "mock" ? "mock" : this.model, retry, branch);
+    const sending = this.controller?.send(provider, preview.request.model, retry, branch, preview.request);
+    onStart?.();
+    const turn = await sending;
     if (turn?.assistant.error === "auth" || turn?.assistant.error === "consent") {
       this.models = [];
+      this.notify();
+    }
+    return !!turn;
+  }
+
+  async askForDraft(purpose: "summary" | "concepts", data: Request["messages"], signal: AbortSignal, budget: number) {
+    if (!this.canSend || this.providerBusy) throw new Error("Provider busy");
+    const instruction = contextInstructions + (purpose === "concepts"
+      ? " Return only a JSON array of up to eight short technical concept names from the selected answer, in its language."
+      : " Summarize the supplied history in its language. Preserve decisions, open questions and important facts.");
+    const prompt = purpose === "concepts" ? "List the concepts in the selected answer." : "Draft a concise summary of this history.";
+    const messages = [...data, { role: "user" as const, content: prompt }];
+    if (estimate(instruction) + messages.reduce((sum, item) => sum + estimate(item.content), 0) > budget) {
+      throw new Error("Context budget");
+    }
+    const operation = this.auxiliary = new AbortController();
+    this.notify();
+    const scoped = AbortSignal.any([signal, operation.signal, AbortSignal.timeout(120_000)]);
+    const provider = this.provider;
+    let result = "";
+    try {
+      for await (const event of provider.stream({ requestId: randomUUID(), model: provider.id === "mock" ? "mock" : this.model,
+        mode: "chat", instructions: instruction, purpose, messages }, scoped)) {
+        if (event.type === "delta") result += event.text;
+        if (Buffer.byteLength(result) > contextLimits.noteBytes) throw new Error("Draft too large");
+        if (event.type === "error") throw new ProviderError(event.code);
+        if (event.type === "complete") return result;
+      }
+      throw new Error("Incomplete draft");
+    } finally {
+      operation.abort();
+      this.auxiliary = undefined;
       this.notify();
     }
   }

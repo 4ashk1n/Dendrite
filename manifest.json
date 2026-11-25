@@ -1,9 +1,9 @@
 {
   "id": "dendrite",
   "name": "Dendrite",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "minAppVersion": "1.11.4",
-  "description": "Branch chats into parallel pages and explore their history as a graph.",
+  "description": "Branch chats, maintain Markdown knowledge, and inspect the context sent to your model.",
   "author": "Dendrite contributors",
   "isDesktopOnly": true
 }

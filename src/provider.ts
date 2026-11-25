@@ -5,6 +5,8 @@ export type Request = {
   requestId: string;
   model: string;
   mode: "chat";
+  instructions?: string;
+  purpose?: "concepts" | "summary";
   messages: { role: "user" | "assistant"; content: string }[];
 };
 export type Model = { id: string; label: string };
@@ -37,6 +39,15 @@ export class MockProvider implements Provider {
 
   async *stream(request: Request, signal: AbortSignal): AsyncGenerator<StreamEvent> {
     const prompt = request.messages.at(-1)?.content;
+    if (request.purpose) {
+      await delay(this.chunkDelay, undefined, { signal });
+      const source = request.messages.slice(0, -1).map(message => message.content).join("\n");
+      const words = [...new Set(source.match(/[\p{L}][\p{L}0-9-]{3,}/gu) ?? [])].slice(0, 6);
+      yield { type: "delta", text: request.purpose === "concepts"
+        ? JSON.stringify(words) : source.slice(0, 500) };
+      yield { type: "complete" };
+      return;
+    }
     const chunks = [
       "**Mock**\n\n", "Text · Текст\n\n", "$E = mc^2$\n\n",
       "```javascript\n", "const example = true;\n", "```\n",

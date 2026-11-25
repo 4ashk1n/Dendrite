@@ -1,8 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { forkBranch, mergeSnapshot, resolveMessages } from "./branches.ts";
+import { scopedPath } from "./context-types.ts";
+import type { ContextSettings, Summary } from "./context-types.ts";
 import type { Branch, Camera, Chat, ErrorCode, NodeLayout, Scroll, Turn } from "./domain.ts";
+import { movedPath } from "./memory.ts";
 import { ProviderError } from "./provider.ts";
-import type { Provider, StreamEvent } from "./provider.ts";
+import type { Provider, Request, StreamEvent } from "./provider.ts";
 
 export class ChatController {
   private listeners = new Set<() => void>();
@@ -44,6 +47,53 @@ export class ChatController {
     branch.draft = draft;
     this.scheduleSave();
     this.notify();
+  }
+
+  setContext(branch: Branch, context: ContextSettings) {
+    if (this.disposed || branch.archived) return;
+    branch.context = context;
+    this.scheduleSave();
+    this.notify();
+  }
+
+  setProject(id?: string) {
+    if (this.disposed || this.chat.conversation.projectId === id) return;
+    this.chat.conversation.projectId = id;
+    this.scheduleSave();
+    this.notify();
+  }
+
+  setSummary(branch: Branch, summary?: Summary) {
+    if (this.disposed || branch.archived) return;
+    branch.summary = summary;
+    this.scheduleSave();
+    this.notify();
+  }
+
+  noteRenamed(oldPath: string, path: string) {
+    let updated = false;
+    for (const branch of this.chat.branches) {
+      const settings = branch.context;
+      if (!settings) continue;
+      const pins = settings.pins.map(pin => {
+        const moved = movedPath(pin.path, oldPath, path);
+        return moved !== pin.path && scopedPath(moved) ? { ...pin, path: moved } : pin;
+      });
+      const excluded = settings.excluded.map(id => {
+        if (!id.startsWith("note:")) return id;
+        const moved = "note:" + movedPath(id.slice(5), oldPath, path);
+        return scopedPath(moved.slice(5)) ? moved : id;
+      });
+      if (pins.some((pin, index) => pin !== settings.pins[index])
+        || excluded.some((id, index) => id !== settings.excluded[index])) {
+        branch.context = { ...settings, pins, excluded };
+        updated = true;
+      }
+    }
+    if (updated) {
+      this.scheduleSave();
+      this.notify();
+    }
   }
 
   activate(branch: Branch) {
@@ -146,17 +196,17 @@ export class ChatController {
     if (this.pendingSave && !this.busy) void this.flush();
   }
 
-  async send(provider: Provider, model: string, retry?: Turn, branch = this.root) {
+  async send(provider: Provider, model: string, retry?: Turn, branch = this.root, prepared?: Request) {
     if (!this.canStart(branch)) return;
     const original = retry && branch.turns.includes(retry) && retry.assistant.status !== "complete"
       ? retry : undefined;
     if (retry && !original) return;
     const content = (original?.user.content ?? branch.draft).trim();
     if (!content || !model) return;
-    const messages = resolveMessages(this.chat, branch);
-    messages.push({ role: "user", content });
+    if (prepared && (prepared.messages.at(-1)?.content !== content || prepared.model !== model)) return;
+    const messages = prepared?.messages ?? [...resolveMessages(this.chat, branch), { role: "user" as const, content }];
     const started = Date.now();
-    const requestId = randomUUID();
+    const requestId = prepared?.requestId ?? randomUUID();
     const turn: Turn = {
       user: { id: randomUUID(), role: "user", content, createdAt: started,
         ...(branch.forkKind === "revision" && !branch.turns.length ? { revisionOf: branch.anchor?.messageId } : {}) },
@@ -180,7 +230,7 @@ export class ChatController {
         abort = () => reject(active.signal.reason);
         active.signal.addEventListener("abort", abort, { once: true });
       });
-      iterator = provider.stream({ requestId, model, mode: "chat", messages }, active.signal)[Symbol.asyncIterator]();
+      iterator = provider.stream(prepared ?? { requestId, model, mode: "chat", messages }, active.signal)[Symbol.asyncIterator]();
       while (true) {
         const result = await Promise.race([iterator.next(), aborted]);
         active.signal.throwIfAborted();

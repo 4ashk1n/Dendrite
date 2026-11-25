@@ -237,3 +237,68 @@
   width: 24px;
   margin-inline-end: var(--size-4-1);
 }
+.dendrite-memory-tools,
+.dendrite-memory-card .dendrite-controls,
+.dendrite-pins { margin-block-start: var(--size-4-2); }
+.dendrite-memory-results { flex: 1; min-height: 0; overflow: auto; }
+.dendrite-memory-card > small { display: block; color: var(--text-muted); }
+.dendrite-knowledge-status { margin-inline-start: var(--size-4-2); color: var(--text-muted); }
+.dendrite-knowledge-graph {
+  min-width: 600px;
+  position: relative;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-m);
+  background: var(--background-secondary);
+}
+.dendrite-knowledge-line,
+.dendrite-knowledge-node { position: absolute; }
+.dendrite-knowledge-line {
+  border-top: 2px solid var(--background-modifier-border-hover);
+  transform-origin: left center;
+}
+.dendrite-knowledge-node {
+  display: grid;
+  justify-items: start;
+  width: 164px;
+  height: 62px;
+  overflow: hidden;
+  padding: var(--size-4-2);
+  border: 1px solid var(--background-modifier-border-hover);
+  background: var(--background-primary);
+}
+.dendrite-knowledge-node strong { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.dendrite-knowledge-node.status-known { border-color: var(--color-green); }
+.dendrite-knowledge-node.status-learning { border-color: var(--color-yellow); }
+.dendrite-knowledge-node.status-unknown { border-color: var(--color-orange); }
+.dendrite-inspector-modal { width: min(760px, 94vw); }
+.dendrite-context-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: var(--size-4-2);
+}
+.dendrite-context-panel { margin-block: var(--size-4-3); }
+.dendrite-context-panel details { margin-block: var(--size-4-2); }
+.dendrite-context-panel pre {
+  max-height: 16em;
+  padding: var(--size-4-2);
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  background: var(--background-secondary);
+}
+.dendrite-context-part {
+  padding-inline-start: var(--size-4-2);
+  border-inline-start: 1px solid var(--background-modifier-border);
+}
+.dendrite-context-part input { margin-inline-start: var(--size-4-1); }
+.dendrite-context-error { color: var(--text-error); }
+.dendrite-concept-choice {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--size-4-2);
+  padding-block: var(--size-4-1);
+  border-bottom: 1px solid var(--background-modifier-border);
+}
+.dendrite-concept-choice label select { margin-inline-start: var(--size-4-1); }
+.dendrite-concepts-list { margin-block: var(--size-4-2); }

@@ -7,6 +7,11 @@ import type { Http } from "./openai-http.ts";
 export const resource = "https://api.openai.com/v1";
 export const usageSettings = "https://chatgpt.com/settings/usage";
 
+export function responsesPayload(request: Request) {
+  return { model: request.model, ...(request.instructions ? { instructions: request.instructions } : {}),
+    input: request.messages, store: false, stream: true };
+}
+
 export function ensureOk(response: Response) {
   if (response.ok) return;
   void response.body?.cancel().catch(() => undefined);
@@ -81,9 +86,7 @@ export class ChatGptProvider implements Provider {
   }
 
   async *stream(request: Request, signal: AbortSignal): AsyncGenerator<StreamEvent> {
-    const response = await this.fetch("/responses", signal, JSON.stringify({
-      model: request.model, input: request.messages, store: false, stream: true,
-    }));
+    const response = await this.fetch("/responses", signal, JSON.stringify(responsesPayload(request)));
     if (!response.body) throw new ProviderError("provider");
     for await (const payload of sse(response.body)) {
       if (payload === "[DONE]") break;

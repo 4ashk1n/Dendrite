@@ -1,0 +1,133 @@
+import { randomUUID } from "node:crypto";
+import { inside, scopedPath, contextLimits } from "./context-types.ts";
+import { isId } from "./domain.ts";
+
+export const memoryKinds = ["global", "project", "concept"] as const;
+export const knowledgeStatuses = ["unspecified", "unknown", "learning", "known"] as const;
+export type MemoryKind = typeof memoryKinds[number];
+export type KnowledgeStatus = typeof knowledgeStatuses[number];
+export type SourceRef = { branchId: string; messageId?: string };
+export type MemoryEntry = {
+  id: string; kind: MemoryKind; title: string; aliases: string[];
+  status: KnowledgeStatus; links: string[]; folders: string[];
+  sources: SourceRef[]; importedFrom?: string; related: string[];
+  undo?: { status: KnowledgeStatus; sources: SourceRef[] };
+};
+export type MemoryRecord = MemoryEntry & { path: string };
+export type MemoryDraft = MemoryEntry & { body: string };
+
+const asMap = (value: unknown): Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value) ? value as Record<string, unknown> : {};
+const strings = (value: unknown): string[] => Array.isArray(value)
+  ? value.filter((item): item is string => typeof item === "string") : [];
+const isStatus = (value: unknown): value is KnowledgeStatus =>
+  knowledgeStatuses.some(status => value === status);
+
+export function normalizeTerm(text: string): string {
+  return text.normalize("NFKC").trim().toLowerCase().replace(/[\s_-]+/gu, " ");
+}
+
+export function terms(text: string): string[] {
+  return normalizeTerm(text).match(/[\p{L}\p{N}]+/gu) ?? [];
+}
+
+export function parseConceptSuggestions(text: string): string[] {
+  const raw = text.trim().replace(/^```(?:json)?\s*|\s*```$/giu, "");
+  const names: unknown = JSON.parse(raw);
+  if (!Array.isArray(names)) throw new Error("Invalid concept proposals");
+  const found = new Map<string, string>();
+  for (const name of names) {
+    if (typeof name !== "string" || name.length > 120 || /[\r\n]/u.test(name)) continue;
+    const key = normalizeTerm(name);
+    if (key && !found.has(key)) found.set(key, name.trim());
+    if (found.size >= 8) break;
+  }
+  return [...found.values()];
+}
+
+export function findConcepts(entries: MemoryEntry[], title: string): MemoryEntry[] {
+  const key = normalizeTerm(title);
+  if (!key) return [];
+  return entries.filter(entry => entry.kind === "concept" &&
+    [entry.title, ...entry.aliases].some(name => normalizeTerm(name) === key));
+}
+
+export function newMemory(kind: MemoryKind, title = ""): MemoryDraft {
+  return { id: randomUUID(), kind, title, status: "unspecified", aliases: [], links: [],
+    sources: [], folders: [], related: [], body: "" };
+}
+
+function provenance(value: unknown): SourceRef[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap(item => {
+    const { branchId, messageId } = asMap(item);
+    return isId(branchId) && (messageId === undefined || isId(messageId))
+      ? [{ branchId, ...(messageId ? { messageId } : {}) }] : [];
+  });
+}
+
+export function readMemoryHeader(value: unknown): MemoryEntry | undefined {
+  const fm = asMap(value);
+  if (fm.dendrite_memory !== 1 || !isId(fm.dendrite_id) || typeof fm.dendrite_title !== "string"
+    || !fm.dendrite_title.trim()) return;
+  const kind = memoryKinds.find(item => item === fm.dendrite_kind);
+  if (!kind) return;
+  const undo = asMap(fm.dendrite_undo);
+  return {
+    id: fm.dendrite_id, kind, title: fm.dendrite_title,
+    aliases: strings(fm.aliases), status: isStatus(fm.dendrite_status) ? fm.dendrite_status : "unspecified",
+    links: strings(fm.dendrite_links).filter(isId), folders: strings(fm.dendrite_folders).filter(scopedPath),
+    sources: provenance(fm.dendrite_sources),
+    importedFrom: typeof fm.dendrite_imported === "string" ? fm.dendrite_imported : undefined,
+    related: strings(fm.dendrite_related),
+    undo: isStatus(undo.status) ? { status: undo.status, sources: provenance(undo.sources) } : undefined,
+  };
+}
+
+export function memoryHeader(entry: MemoryEntry): Record<string, unknown> {
+  return {
+    dendrite_memory: 1, dendrite_id: entry.id, dendrite_kind: entry.kind,
+    dendrite_title: entry.title, aliases: entry.aliases,
+    dendrite_status: entry.status, dendrite_links: entry.links, dendrite_related: entry.related,
+    dendrite_folders: entry.folders, dendrite_sources: entry.sources,
+    dendrite_source_links: entry.sources.map(ref => "obsidian://dendrite?branch=" + ref.branchId
+      + (ref.messageId ? "&message=" + ref.messageId : "")),
+    dendrite_imported: entry.importedFrom ?? null, dendrite_undo: entry.undo ?? null,
+  };
+}
+
+export function updateKnowledge(entry: MemoryEntry, status: KnowledgeStatus, source?: SourceRef): MemoryEntry {
+  const added = source && !entry.sources.some(ref => ref.branchId === source.branchId && ref.messageId === source.messageId);
+  if (entry.status === status && !added) return entry;
+  return { ...entry, status, sources: added ? [...entry.sources, source] : entry.sources,
+    undo: { status: entry.status, sources: entry.sources } };
+}
+
+export function undoKnowledge(entry: MemoryEntry): MemoryEntry {
+  return entry.undo ? { ...entry, ...entry.undo, undo: undefined } : entry;
+}
+
+export function approvedFolders(paths: string[]): string[] {
+  if (paths.length > contextLimits.folders || paths.some(path => !scopedPath(path))) throw new Error("Invalid folder scope");
+  return [...new Set(paths)];
+}
+
+export function isApproved(path: string, folders: string[]): boolean {
+  return folders.some(folder => inside(path, folder));
+}
+
+export type SearchMetadata = { path: string; keywords: string[] };
+export function rankMetadata(query: string, files: SearchMetadata[], folders: string[]): SearchMetadata[] {
+  const words = new Set(terms(query).slice(0, 50));
+  return files.filter(item => isApproved(item.path, folders)).slice(0, contextLimits.candidates).map(item => {
+    const title = new Set(item.keywords.flatMap(terms));
+    const score = [...words].reduce((sum, word) => sum + Number(title.has(word)), 0);
+    return { item, score };
+  }).filter(result => result.score > 0)
+    .sort((a, b) => b.score - a.score || a.item.path.localeCompare(b.item.path))
+    .slice(0, contextLimits.retrieved).map(result => result.item);
+}
+
+export function movedPath(path: string, oldPath: string, newPath: string): string {
+  return path === oldPath || path.startsWith(oldPath + "/") ? newPath + path.slice(oldPath.length) : path;
+}

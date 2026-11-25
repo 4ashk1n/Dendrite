@@ -1,4 +1,6 @@
 import { randomUUID } from "node:crypto";
+import { contextLimits, modes, scopedPath } from "./context-types.ts";
+import type { ContextSettings, Summary } from "./context-types.ts";
 
 export type ReplyStatus = "streaming" | "complete" | "cancelled" | "error" | "interrupted";
 export type ErrorCode = "provider" | "timeout" | "auth" | "consent" | "quota" | "storageWrite";
@@ -34,6 +36,9 @@ export type Branch = {
   merges: Merge[];
   draft: string;
   archived: boolean;
+  context?: ContextSettings;
+  summary?: Summary;
+  learning?: { conceptId: string };
 };
 export type Scroll = { messageId?: string; offset: number; top: number };
 export type Point = { x: number; y: number };
@@ -41,7 +46,7 @@ export type NodeLayout = Point & { group?: string };
 export type Camera = Point & { scale: number };
 export type Chat = {
   schemaVersion: 2;
-  conversation: { id: string; rootBranchId: string; createdAt: number };
+  conversation: { id: string; rootBranchId: string; createdAt: number; projectId?: string };
   branches: Branch[];
   ui: {
     activation: string[];
@@ -69,6 +74,7 @@ export function record(value: unknown): Record<string, unknown> {
 }
 
 const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
+export const isId = (value: unknown): value is string => typeof value === "string" && uuid.test(value);
 const statuses = new Set(["streaming", "complete", "cancelled", "error", "interrupted"]);
 const errors = new Set(["provider", "timeout", "auth", "consent", "quota", "storageWrite"]);
 const count = (value: unknown): value is number => typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
@@ -93,6 +99,27 @@ export function makeAnchor(message: Message, start = 0, end = message.content.le
   return { messageId: message.id, revision: 1, start, end, quote: message.content.slice(start, end) };
 }
 
+export function validContext(value: unknown): value is ContextSettings {
+  const { mode, budget, reserve, folders, pins, excluded } = record(value);
+  return modes.some(item => item === mode) && count(budget) && budget <= contextLimits.budget
+    && count(reserve) && reserve < budget
+    && Array.isArray(folders) && folders.length <= contextLimits.folders
+    && folders.every(path => typeof path === "string" && scopedPath(path))
+    && Array.isArray(pins) && pins.length <= contextLimits.pins && pins.every(candidate => {
+      const { path, memoryId } = record(candidate);
+      return typeof path === "string" && scopedPath(path) && path.toLowerCase().endsWith(".md")
+        && (memoryId === undefined || isId(memoryId));
+    })
+    && Array.isArray(excluded) && excluded.every(id => typeof id === "string" && id.length <= 1200);
+}
+
+function validSummary(value: unknown): value is Summary {
+  const { text, ids, digest } = record(value);
+  return typeof text === "string" && !!text.trim() && Buffer.byteLength(text) <= contextLimits.noteBytes
+    && Array.isArray(ids) && ids.length > 0 && ids.every(isId) && new Set(ids).size === ids.length
+    && typeof digest === "string" && /^[0-9a-f]{64}$/u.test(digest);
+}
+
 export function parseChat(raw: string): Chat {
   const source = record(JSON.parse(raw));
   const conversation = record(source.conversation);
@@ -114,6 +141,7 @@ export function parseChat(raw: string): Chat {
     return addId(value.id) && value.role === role && typeof value.content === "string" && count(value.createdAt);
   }
   if ((!legacy && source.schemaVersion !== 2) || !addId(conversation.id) || !count(conversation.createdAt)
+    || (conversation.projectId !== undefined && !isId(conversation.projectId))
     || !Array.isArray(branches) || !Array.isArray(ui.activation) || !object(ui.scroll) || !object(ui.nodes)) {
     throw new Error("Invalid conversation schema");
   }
@@ -122,6 +150,9 @@ export function parseChat(raw: string): Chat {
     if (!addId(branch.id) || typeof branch.title !== "string" || !branch.title.trim()
       || typeof branch.draft !== "string" || typeof branch.archived !== "boolean"
       || !Array.isArray(branch.turns) || !Array.isArray(branch.merges)) throw new Error("Invalid branch schema");
+    if ((branch.context !== undefined && !validContext(branch.context))
+      || (branch.summary !== undefined && !validSummary(branch.summary))
+      || (branch.learning !== undefined && !isId(record(branch.learning).conceptId))) throw new Error("Invalid branch context");
     for (const turn of branch.turns) {
       const { user, assistant } = record(turn);
       const prompt = record(user);

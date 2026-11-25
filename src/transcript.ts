@@ -1,4 +1,4 @@
-import { Component, MarkdownRenderer } from "obsidian";
+import { Component, MarkdownRenderer, Notice } from "obsidian";
 import { lineage } from "./branches.ts";
 import { actionButton, ConfirmArchive, MergeDialog, TextDialog } from "./branch-dialogs.ts";
 import type { ChatController } from "./controller.ts";
@@ -6,6 +6,9 @@ import type { Anchor, Branch, Merge, Message, Scroll, Turn } from "./domain.ts";
 import { t } from "./i18n.ts";
 import type Dendrite from "./main.ts";
 import { safeMarkdown } from "./markdown.ts";
+import { ConceptDialog } from "./concepts-view.ts";
+import { ContextInspector } from "./context-view.ts";
+import { defaultContext } from "./context-types.ts";
 
 type MessageRow = {
   article: HTMLElement;
@@ -28,6 +31,7 @@ export class Transcript extends Component {
   private readonly draft: HTMLTextAreaElement;
   private readonly send: HTMLButtonElement;
   private readonly cancel: HTMLButtonElement;
+  private readonly inspector: HTMLButtonElement;
   private readonly rows = new Map<string, MessageRow>();
   private readonly replies = new Map<string, ReplyRow>();
   private readonly merges = new Set<string>();
@@ -44,6 +48,7 @@ export class Transcript extends Component {
   private restoreFrame?: number;
   private savedScroll?: Scroll;
   private selection?: { messageId: string; start?: number; end?: number; menu: HTMLElement };
+  private unsubscribeMemory?: () => void;
 
   constructor(
     readonly el: HTMLElement,
@@ -65,6 +70,7 @@ export class Transcript extends Component {
     const commands = form.createDiv("dendrite-controls");
     this.send = commands.createEl("button", { text: t("send"), attr: { type: "submit" }, cls: "mod-cta" });
     this.cancel = actionButton(commands, t("cancel"), () => controller.cancel(branch));
+    this.inspector = actionButton(commands, t("contextInspector"), () => new ContextInspector(plugin, branch).open());
 
     const signal = this.listeners.signal;
     form.addEventListener("submit", event => {
@@ -91,12 +97,16 @@ export class Transcript extends Component {
     this.el.doc.addEventListener("selectionchange", () => this.inspectSelection(), { signal });
   }
 
-  onload() { this.update(); }
+  onload() {
+    if (this.branch.learning) this.unsubscribeMemory = this.plugin.memory?.subscribe(() => this.updateHeader());
+    this.update();
+  }
 
   onunload() {
     if (!this.restoring) this.captureScroll();
     this.closed = true;
     this.listeners.abort();
+    this.unsubscribeMemory?.();
     if (this.scrollFrame !== undefined) this.el.win.cancelAnimationFrame(this.scrollFrame);
     if (this.restoreFrame !== undefined) this.el.win.cancelAnimationFrame(this.restoreFrame);
     this.el.remove();
@@ -125,13 +135,16 @@ export class Transcript extends Component {
 
   update() {
     const { branch, controller } = this;
-    const canSend = controller.canStart(branch) && this.plugin.canSend;
+    const canSend = this.plugin.canSendBranch(branch);
     this.el.classList.toggle("is-active", controller.selected === branch);
     this.el.classList.toggle("is-archived", branch.archived);
     if (this.draft.value !== branch.draft) this.draft.value = branch.draft;
     this.draft.disabled = branch.archived;
     this.send.disabled = !branch.draft.trim() || !canSend;
     this.cancel.disabled = !controller.isBusy(branch);
+    const label = t("contextInspector") + " · " + t((branch.context ?? defaultContext).mode);
+    this.inspector.disabled = branch.archived;
+    if (this.inspector.textContent !== label) this.inspector.setText(label);
 
     const structure = controller.graphVersion !== this.graphVersion;
     if (structure) {
@@ -191,6 +204,18 @@ export class Transcript extends Component {
       actionButton(actions, t("restoreBranch"), () => controller.archive(branch, false));
       return;
     }
+    const entry = branch.learning && this.plugin.memory?.byId(branch.learning.conceptId);
+    if (entry) {
+      actions.createSpan({ text: entry.title + " · " + t(entry.status) });
+      if (entry.status !== "known") actionButton(actions, t("understood"), () => {
+        const last = branch.turns.at(-1)?.assistant;
+        const source = { branchId: branch.id, ...(last && last.status !== "streaming" ? { messageId: last.id } : {}) };
+        void this.plugin.memory?.mark(entry.id, "known", source).catch(() => new Notice(t("memoryFailed")));
+      });
+      if (entry.undo) actionButton(actions, t("undoKnown"), () => {
+        void this.plugin.memory?.undo(entry.id).catch(() => new Notice(t("memoryFailed")));
+      });
+    }
     actionButton(actions, t("renameBranch"), () => new TextDialog(this.plugin.app, t("renameBranch"), branch.title,
       value => controller.rename(branch, value)).open());
     if (branch !== controller.root) actionButton(actions, t("archiveBranch"), () =>
@@ -223,6 +248,9 @@ export class Transcript extends Component {
       void this.plugin.send(undefined, revision);
     });
     const row = Object.assign(reply, { status, retry, regenerate });
+    actionButton(reply.actions, t("checkConcepts"), () => {
+      if (answer.status !== "streaming" && answer.content.trim()) new ConceptDialog(this.plugin, branch, answer).open();
+    }).classList.add("dendrite-final-action", "dendrite-mutation");
     this.replies.set(answer.id, row);
     this.updateReply(turn);
   }

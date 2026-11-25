@@ -49,6 +49,7 @@ export class ChatView extends ItemView {
       if (controller) new BranchSearch(this.app, controller, branch => { void this.plugin.openChat(branch); }).open();
     });
     actionButton(this.toolbar, t("graph"), () => { void this.plugin.openGraph(); });
+    actionButton(this.toolbar, t("memory"), () => { void this.plugin.openMemory(); });
     this.storage = root.createDiv();
     this.storage.setAttribute("role", "status");
     const book = root.createDiv("dendrite-book");
@@ -117,7 +118,7 @@ export class ChatView extends ItemView {
 
   private update() {
     const controller = this.plugin.controller;
-    this.updateProvider(!!controller?.busy);
+    this.updateProvider(this.plugin.providerBusy);
     const problem = this.plugin.storageFailed ? "storageRead" : controller?.saveFailed ? "storageWrite" : "";
     if (this.storage.dataset.problem !== problem) {
       this.storage.dataset.problem = problem;

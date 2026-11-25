@@ -1,0 +1,30 @@
+filters:
+  and:
+    - 'file.inFolder("Dendrite/Memory")'
+    - 'note.dendrite_memory == 1'
+    - 'note.dendrite_kind == "concept"'
+properties:
+  dendrite_title:
+    displayName: "Concept"
+  dendrite_status:
+    displayName: "Status"
+  dendrite_related:
+    displayName: "Related concepts"
+views:
+  - type: table
+    name: "Knowledge"
+    order:
+      - note.dendrite_title
+      - note.dendrite_status
+      - note.aliases
+      - note.dendrite_related
+      - file.name
+  - type: table
+    name: "Learning"
+    filters:
+      and:
+        - 'note.dendrite_status == "learning"'
+    order:
+      - note.dendrite_title
+      - note.dendrite_related
+      - file.name
