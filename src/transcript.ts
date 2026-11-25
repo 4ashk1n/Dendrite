@@ -72,8 +72,8 @@ export class Transcript extends Component {
     const commands = form.createDiv("dendrite-controls");
     this.send = commands.createEl("button", { text: t("send"), attr: { type: "submit" }, cls: "mod-cta" });
     this.cancel = actionButton(commands, t("cancel"), () => controller.cancel(branch));
-    this.inspector = actionButton(commands, t("contextInspector"), () => new ContextInspector(plugin, branch).open());
-    this.rewrite = actionButton(commands, t("rewrite"), () => new RewriteDialog(plugin, branch, this.rewrite).open());
+    this.inspector = actionButton(commands, t("contextInspector"), () => plugin.showModal(new ContextInspector(plugin, branch)));
+    this.rewrite = actionButton(commands, t("rewrite"), () => plugin.showModal(new RewriteDialog(plugin, branch, this.rewrite)));
 
     const signal = this.listeners.signal;
     form.addEventListener("submit", event => {
@@ -220,10 +220,10 @@ export class Transcript extends Component {
         void this.plugin.memory?.undo(entry.id).catch(() => new Notice(t("memoryFailed")));
       });
     }
-    actionButton(actions, t("renameBranch"), () => new TextDialog(this.plugin.app, t("renameBranch"), branch.title,
-      value => controller.rename(branch, value)).open());
+    actionButton(actions, t("renameBranch"), () => this.plugin.showModal(new TextDialog(this.plugin.app,
+      t("renameBranch"), branch.title, value => controller.rename(branch, value))));
     if (branch !== controller.root) actionButton(actions, t("archiveBranch"), () =>
-      new ConfirmArchive(this.plugin.app, () => controller.archive(branch, true)).open());
+      this.plugin.showModal(new ConfirmArchive(this.plugin.app, () => controller.archive(branch, true))));
   }
 
   private appendMerge(merge: Merge) {
@@ -253,7 +253,7 @@ export class Transcript extends Component {
     });
     const row = Object.assign(reply, { status, retry, regenerate });
     actionButton(reply.actions, t("checkConcepts"), () => {
-      if (answer.status !== "streaming" && answer.content.trim()) new ConceptDialog(this.plugin, branch, answer).open();
+      if (answer.status !== "streaming" && answer.content.trim()) this.plugin.showModal(new ConceptDialog(this.plugin, branch, answer));
     }).classList.add("dendrite-final-action", "dendrite-mutation");
     this.replies.set(answer.id, row);
     this.updateReply(turn);
@@ -281,8 +281,8 @@ export class Transcript extends Component {
     });
     row.sourceButton = source;
     source.classList.add("dendrite-final-action");
-    actionButton(actions, t("mergeInto"), () =>
-      new MergeDialog(this.plugin.app, this.controller, this.branch, message, message.content).open())
+    actionButton(actions, t("mergeInto"), () => this.plugin.showModal(
+      new MergeDialog(this.plugin.app, this.controller, this.branch, message, message.content)))
       .classList.add("dendrite-final-action");
     return row;
   }

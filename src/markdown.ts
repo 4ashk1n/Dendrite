@@ -6,7 +6,7 @@ const fenceLanguages = new Set([
 
 export function safeMarkdown(markdown: string): string {
   let fence: string | undefined;
-  return markdown.split("\n").map(line => {
+  return markdown.split(/\r\n?|\n/u).map(line => {
     const match = /^ {0,3}(`{3,}|~{3,})(.*)$/u.exec(line);
     if (fence) {
       if (match && match[1][0] === fence[0] && match[1].length >= fence.length && !match[2].trim()) fence = undefined;

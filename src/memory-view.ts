@@ -116,7 +116,8 @@ class ImportMemory extends Modal {
         if (this.closed) return;
         const draft = newMemory(this.kind, path.split("/").at(-1)?.replace(/\.md$/iu, "") ?? "");
         this.close();
-        new MemoryEditor(this.plugin, { draft: { ...draft, body, importedFrom: "[[" + path.replace(/\.md$/iu, "") + "]]" } }).open();
+        this.plugin.showModal(new MemoryEditor(this.plugin,
+          { draft: { ...draft, body, importedFrom: "[[" + path.replace(/\.md$/iu, "") + "]]" } }));
       }).catch(() => status.setText(t("memoryFailed"))).finally(() => { submit.disabled = false; });
     });
   }
@@ -190,10 +191,10 @@ export class MemoryView extends ItemView {
       filter.addEventListener("change", () => { this.status = filter.value; this.renderItems(); });
     }
     actionButton(tools, t("newMemory"), () => {
-      if (this.plugin.memory) new MemoryEditor(this.plugin, { draft: newMemory(this.kind) }).open();
+      if (this.plugin.memory) this.plugin.showModal(new MemoryEditor(this.plugin, { draft: newMemory(this.kind) }));
     });
     actionButton(tools, t("memoryImport"), () => {
-      if (this.plugin.memory) new ImportMemory(this.plugin, this.kind).open();
+      if (this.plugin.memory) this.plugin.showModal(new ImportMemory(this.plugin, this.kind));
     });
   }
 
@@ -211,7 +212,7 @@ export class MemoryView extends ItemView {
   }
 
   private edit(entry: MemoryRecord) {
-    void this.plugin.memory?.edit(entry.id).then(edit => new MemoryEditor(this.plugin, edit).open())
+    void this.plugin.memory?.edit(entry.id).then(edit => this.plugin.showModal(new MemoryEditor(this.plugin, edit)))
       .catch(() => new Notice(t("memoryFailed")));
   }
 

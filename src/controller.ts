@@ -12,8 +12,9 @@ import type { UsageEvent } from "./usage.ts";
 
 export class ChatController {
   private listeners = new Set<() => void>();
-  private readonly active = new Map<string, AbortController>();
+  private readonly active = new Map<string, { abort: AbortController; done: Promise<void> }>();
   private pendingSave?: ReturnType<typeof setTimeout>;
+  private lastWrite?: Promise<void>;
   private disposed = false;
   saveFailed = false;
   graphVersion = 0;
@@ -27,6 +28,7 @@ export class ChatController {
   ) {}
 
   get busy() { return this.active.size > 0; }
+  get isDisposed() { return this.disposed; }
   get hasCapacity() { return !this.disposed && this.active.size < this.globalLimit; }
   get root() { return this.branch(this.chat.conversation.rootBranchId)!; }
   get selected() { return this.branch(this.chat.ui.activation.at(-1) ?? "") ?? this.root; }
@@ -126,13 +128,14 @@ export class ChatController {
   }
 
   activate(branch: Branch) {
-    if (this.selected === branch) return;
+    if (this.disposed || this.selected === branch) return;
     this.chat.ui.activation = this.chat.ui.activation.filter(id => id !== branch.id).concat(branch.id);
     this.notify();
     return this.flush();
   }
 
   fork(parent: Branch, messageId: string, options?: Parameters<typeof forkBranch>[3]) {
+    if (this.disposed) throw new Error("Chat controller closed");
     const branch = forkBranch(this.chat, parent, messageId, options);
     this.graphVersion++;
     this.activate(branch);
@@ -170,6 +173,7 @@ export class ChatController {
   }
 
   setScroll(branch: Branch, scroll?: Scroll) {
+    if (this.disposed) return;
     const old = this.chat.ui.scroll[branch.id];
     if (old?.messageId === scroll?.messageId && old?.offset === scroll?.offset && old?.top === scroll?.top) return;
     if (scroll) this.chat.ui.scroll[branch.id] = scroll;
@@ -201,7 +205,8 @@ export class ChatController {
     clearTimeout(this.pendingSave);
     this.pendingSave = undefined;
     try {
-      await this.store.save(this.chat);
+      const write = this.lastWrite = this.store.save(this.chat);
+      await write;
       if (this.saveFailed) {
         this.saveFailed = false;
         this.notify();
@@ -215,14 +220,17 @@ export class ChatController {
   }
 
   cancel(branch = this.root) {
-    this.active.get(branch.id)?.abort("cancelled");
+    this.active.get(branch.id)?.abort.abort("cancelled");
   }
 
-  dispose() {
+  async dispose() {
     this.disposed = true;
     this.listeners.clear();
-    for (const active of this.active.values()) active.abort("interrupted");
-    if (this.pendingSave && !this.busy) void this.flush();
+    const runs = [...this.active.values()];
+    for (const run of runs) run.abort.abort("interrupted");
+    if (runs.length) await Promise.all(runs.map(run => run.done));
+    if (this.pendingSave) await this.flush();
+    await this.lastWrite?.catch(() => undefined);
   }
 
   async send(provider: Provider, model: string, retry?: Turn, branch = this.root, prepared?: Request) {
@@ -245,8 +253,10 @@ export class ChatController {
         status: "streaming", requestId, provider: provider.id, model, usageAttempt: { dispatched: false } },
     };
     const active = new AbortController();
+    let settled!: () => void;
+    const done = new Promise<void>(resolve => { settled = resolve; });
     const answer = turn.assistant;
-    this.active.set(branch.id, active);
+    this.active.set(branch.id, { abort: active, done });
     branch.turns.push(turn);
     if (!original) branch.draft = "";
     this.notify();
@@ -297,6 +307,7 @@ export class ChatController {
       await this.flush();
       this.active.delete(branch.id);
       this.usageVersion++;
+      settled();
       this.notify();
     }
     return turn;

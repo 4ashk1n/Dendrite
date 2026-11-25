@@ -127,6 +127,7 @@ export class ConceptDialog extends Modal {
         const target = choice.decision === "known" ? "known" : "learning";
         const entry = await memory.selectConcept(choice.title, choice.existing, target,
           { branchId: this.branch.id, messageId: this.answer.id });
+        if (this.cancellation.signal.aborted) return;
         if (target === "learning") {
           last = controller.chat.branches.find(branch => branch.learning?.conceptId === entry.id && !branch.archived)
             ?? controller.fork(this.branch, this.answer.id, { learning: {

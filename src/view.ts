@@ -48,7 +48,7 @@ export class ChatView extends ItemView {
     this.toolbar = root.createDiv("dendrite-controls");
     actionButton(this.toolbar, t("searchBranches"), () => {
       const controller = this.plugin.controller;
-      if (controller) new BranchSearch(this.app, controller, branch => { void this.plugin.openChat(branch); }).open();
+      if (controller) this.plugin.showModal(new BranchSearch(this.app, controller, branch => { void this.plugin.openChat(branch); }));
     });
     actionButton(this.toolbar, t("graph"), () => { void this.plugin.openGraph(); });
     actionButton(this.toolbar, t("memory"), () => { void this.plugin.openMemory(); });
@@ -81,7 +81,8 @@ export class ChatView extends ItemView {
     for (const transcript of this.transcripts.values()) this.removeChild(transcript);
     this.transcripts.clear();
     this.plugin.releaseBook(this);
-    if (this.plugin.controller) await this.plugin.controller.flush();
+    const controller = this.plugin.controller;
+    if (controller && !controller.isDisposed) await controller.flush();
   }
 
   focusBranch(id: string, anchor?: Anchor) { this.transcripts.get(id)?.focusMessage(anchor); }

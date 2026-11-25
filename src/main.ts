@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { shell } from "electron";
 import { FileSystemAdapter, Notice, Plugin, PluginSettingTab, Setting } from "obsidian";
-import type { App, WorkspaceLeaf } from "obsidian";
+import type { App, Modal, Vault, WorkspaceLeaf } from "obsidian";
 import { ChatController } from "./controller.ts";
 import { anchoredMessage, isId, makeAnchor, record } from "./domain.ts";
 import type { Anchor, Branch, Turn } from "./domain.ts";
@@ -29,6 +29,10 @@ import type { UsageEvent } from "./usage.ts";
 export type ContextPreview = { branchId: string; revision: string; provider: Provider["id"];
   request: Request; plan: PreparedContext };
 
+// Obsidian evaluates a fresh plugin module after re-enabling it in the same vault.
+const shutdown = Symbol.for("dendrite.vaultShutdown");
+type ReloadingVault = Vault & { [shutdown]?: Promise<void> };
+
 export default class Dendrite extends Plugin {
   folder = "Dendrite";
   concurrency = 2;
@@ -50,6 +54,8 @@ export default class Dendrite extends Plugin {
   private store?: ChatStore;
   private readonly preparing = new Set<string>();
   private auxiliary?: AbortController;
+  private auxiliaryDone?: Promise<void>;
+  private readonly modals = new Set<Modal>();
 
   get provider(): Provider { return this.liveSelected ? this.live : this.mock; }
   get canSend() { return !this.unloaded && !this.connection && !this.auxiliary
@@ -58,7 +64,10 @@ export default class Dendrite extends Plugin {
   canSendBranch(branch: Branch) { return this.canSend && !this.preparing.has(branch.id) && !!this.controller?.canStart(branch); }
 
   async onload() {
+    await (this.app.vault as ReloadingVault)[shutdown];
+    if (this.unloaded) return;
     const { folder, concurrency } = record(await this.loadData());
+    if (this.unloaded) return;
     if (typeof folder === "string") this.folder = folder;
     if (typeof concurrency === "number" && Number.isInteger(concurrency) && concurrency >= 1 && concurrency <= 8) {
       this.concurrency = concurrency;
@@ -109,13 +118,28 @@ export default class Dendrite extends Plugin {
     this.unloaded = true;
     this.unsubscribeChat?.();
     this.listeners.clear();
-    this.controller?.dispose();
+    for (const modal of [...this.modals].reverse()) modal.close();
     this.connection?.abort();
     this.auxiliary?.abort();
     this.auth?.dispose();
     this.live.dispose();
     this.mock.dispose();
     this.quota.dispose();
+    const vault = this.app.vault as ReloadingVault;
+    const pending = Promise.all([vault[shutdown], this.controller?.dispose(), this.auxiliaryDone, this.memory?.whenIdle()])
+      .then(() => { if (vault[shutdown] === pending) delete vault[shutdown]; });
+    vault[shutdown] = pending;
+  }
+
+  showModal(modal: Modal) {
+    if (this.unloaded) return;
+    const close = modal.onClose.bind(modal);
+    modal.onClose = () => {
+      this.modals.delete(modal);
+      close();
+    };
+    this.modals.add(modal);
+    modal.open();
   }
 
   subscribe(listener: () => void) {
@@ -150,11 +174,14 @@ export default class Dendrite extends Plugin {
   async openMemory() { await this.openView(memoryViewType); }
 
   private async openView(type: string, primary?: WorkspaceLeaf) {
+    if (this.unloaded) return;
     const workspace = this.app.workspace;
     const leaf = primary ?? workspace.getLeavesOfType(type)[0] ?? workspace.getLeaf("tab");
     try {
       if (leaf.getViewState().type !== type) await leaf.setViewState({ type, active: true });
+      if (this.unloaded) return;
       await workspace.revealLeaf(leaf);
+      if (this.unloaded) return;
       workspace.setActiveLeaf(leaf, { focus: true });
       return leaf;
     } catch {
@@ -294,6 +321,8 @@ export default class Dendrite extends Plugin {
     if (!controller || branch.archived || !this.canSend || this.providerBusy) throw new DraftToolError("draftFailed");
     signal.throwIfAborted();
     const operation = this.auxiliary = new AbortController();
+    let settled!: () => void;
+    this.auxiliaryDone = new Promise<void>(resolve => { settled = resolve; });
     const scoped = AbortSignal.any([signal, operation.signal, AbortSignal.timeout(120_000)]);
     const provider = this.provider;
     const request: Request = { requestId: randomUUID(), model: provider.id === "mock" ? "mock" : this.model,
@@ -317,8 +346,14 @@ export default class Dendrite extends Plugin {
       throw error instanceof DOMException && error.name === "TimeoutError" ? new DraftToolError("timeout") : error;
     } finally {
       operation.abort();
-      this.auxiliary = undefined;
-      await controller.finishAuxiliaryUsage(event, dispatched);
+      try {
+        await controller.finishAuxiliaryUsage(event, dispatched);
+      } finally {
+        this.auxiliary = undefined;
+        this.auxiliaryDone = undefined;
+        settled();
+        this.notify();
+      }
     }
   }
 

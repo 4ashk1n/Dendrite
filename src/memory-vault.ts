@@ -31,6 +31,8 @@ export class MemoryVault {
 
   notify() { for (const listener of this.changes) listener(); }
 
+  whenIdle() { return this.writes; }
+
   indexChanged(path: string) {
     if (!inside(path, this.folder)) return;
     this.recent.delete(path);

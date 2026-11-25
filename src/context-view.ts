@@ -139,8 +139,8 @@ export class ContextInspector extends Modal {
     const actions = form.createDiv("dendrite-controls");
     actions.createEl("button", { text: t("applyContext"), attr: { type: "submit" }, cls: "mod-cta" });
     actionButton(actions, t("contextRefresh"), () => { void this.refresh(); });
-    actionButton(actions, t("pinNote"), () => new PinPicker(this.plugin, this.branch, pin => this.addPin(pin)).open());
-    actionButton(actions, t("summaryEdit"), () => new SummaryDialog(this.plugin, this.branch, () => { void this.refresh(); }).open());
+    actionButton(actions, t("pinNote"), () => this.plugin.showModal(new PinPicker(this.plugin, this.branch, pin => this.addPin(pin))));
+    actionButton(actions, t("summaryEdit"), () => this.plugin.showModal(new SummaryDialog(this.plugin, this.branch, () => { void this.refresh(); })));
     this.message = form.createEl("small", { attr: { role: "status" } });
     this.pins = this.contentEl.createDiv("dendrite-controls dendrite-pins");
     this.panel = this.contentEl.createDiv("dendrite-context-panel");

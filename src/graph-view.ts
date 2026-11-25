@@ -99,7 +99,8 @@ export class GraphView extends ItemView {
     this.nodeEls.clear();
     this.edgeEls.clear();
     this.drag = undefined;
-    if (this.plugin.controller) await this.plugin.controller.flush();
+    const controller = this.plugin.controller;
+    if (controller && !controller.isDisposed) await controller.flush();
   }
 
   private update() {
@@ -172,10 +173,10 @@ export class GraphView extends ItemView {
     const controller = this.plugin.controller;
     const node = this.projection?.nodes.find(item => item.branch.id === this.selectedId);
     if (!node || !controller) return;
-    new TextDialog(this.app, t("graphGroup"), node.group ?? "", value => {
+    this.plugin.showModal(new TextDialog(this.app, t("graphGroup"), node.group ?? "", value => {
       const current = this.projection?.nodes.find(item => item.branch === node.branch) ?? node;
       controller.setNode(current.branch, { x: current.x, y: current.y, group: value.trim() || undefined });
-    }).open();
+    }));
   }
 
   private place(el: HTMLElement, point: Point) {

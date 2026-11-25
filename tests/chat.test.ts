@@ -1,4 +1,5 @@
 import { strict as assert } from "node:assert";
+import { randomUUID } from "node:crypto";
 import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -164,4 +165,61 @@ test("protects Markdown rendering from embedded resources, HTML and custom code 
   assert.doesNotMatch(text, /\x60{3,}(?:dataviewjs|custom)/u);
   assert.match(text, /\x60{3}js\nconst x = "<view>";/u);
   assert.match(text, /\$x\^2\$/u);
+});
+
+test("Windows and legacy Markdown line endings preserve fenced code and escape HTML outside it", () => {
+  const lines = ["```js", 'const less = "<";', "```", "<img src=fixture>", "![[fixture]]"];
+  for (const ending of ["\n", "\r\n", "\r"]) {
+    assert.equal(safeMarkdown(lines.join(ending)), [
+      "```js", 'const less = "<";', "```", "&lt;img src=fixture>", "&#33;[[fixture]]",
+    ].join("\n"));
+  }
+});
+
+test("shutdown waits for the final snapshot of an interrupted request", async () => {
+  let releaseWrite!: () => void;
+  const slowWrite = new Promise<void>(resolve => { releaseWrite = resolve; });
+  let finalSnapshot!: () => void;
+  const finalizing = new Promise<void>(resolve => { finalSnapshot = resolve; });
+  const controller = new ChatController(newChat(), { save: async (chat) => {
+    if (chat.branches[0].turns[0]?.assistant.status !== "interrupted") return;
+    finalSnapshot();
+    await slowWrite;
+  } });
+  let enterProvider!: () => void;
+  const entered = new Promise<void>(resolve => { enterProvider = resolve; });
+  class Slow extends MockProvider {
+    async *stream(_request: Request, signal: AbortSignal): AsyncGenerator<StreamEvent> {
+      enterProvider();
+      await new Promise<void>(resolve => signal.addEventListener("abort", () => resolve(), { once: true }));
+      yield { type: "delta", text: "late" };
+    }
+  }
+  controller.setDraft("in flight");
+  const attempt = controller.send(new Slow(), "mock");
+  await entered;
+  let shutDown = false;
+  const shutdown = controller.dispose().then(() => { shutDown = true; });
+  await finalizing;
+  assert.equal(shutDown, false);
+  releaseWrite();
+  await shutdown;
+  const turn = await attempt;
+  assert.equal(turn?.assistant.status, "interrupted");
+  assert.equal(turn?.assistant.content, "");
+  assert.equal(controller.busy, false);
+});
+
+test("cleans up a persisted in-flight auxiliary attempt after restart", async t => {
+  const vault = await mkdtemp(join(tmpdir(), "dendrite-aux-"));
+  t.after(() => rm(vault, { recursive: true, force: true }));
+  const store = new ChatStore(vault, "Dendrite");
+  const chat = newChat();
+  chat.auxiliaryUsage = [{ requestId: randomUUID(), branchId: chat.conversation.rootBranchId,
+    purpose: "rewrite", timestamp: Date.now(), model: "mock", provider: "mock", status: "streaming" }];
+  await store.save(chat);
+  const reopened = await new ChatStore(vault, "Dendrite").load();
+  assert.equal(reopened.auxiliaryUsage?.[0].status, "interrupted");
+  assert.equal((await store.load()).auxiliaryUsage?.[0].status, "interrupted");
+  assert.equal(reopened.branches[0].turns.length, 0);
 });
