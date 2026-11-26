@@ -4,22 +4,19 @@ import { actionButton } from "./branch-dialogs.ts";
 import { anchoredMessage, makeAnchor } from "./domain.ts";
 import { t } from "./i18n.ts";
 import type Dendrite from "./main.ts";
-import { knowledgeStatuses, newMemory, normalizeTerm, updateKnowledge } from "./memory.ts";
-import type { MemoryKind, MemoryRecord, SourceRef } from "./memory.ts";
+import { agentMemoryFile, allowedMemoryTags, memoryTags, newMemory, normalizeTerm } from "./memory.ts";
+import type { MemoryRecord, SourceRef } from "./memory.ts";
 import type { MemoryEdit } from "./memory-vault.ts";
-import { iconButton, labelAction, menuButton, workspaceHeader } from "./ui.ts";
+import { iconButton, menuButton, workspaceHeader } from "./ui.ts";
 import type { MenuAction } from "./ui.ts";
 
 export const memoryViewType = "dendrite-memory";
 
-const labels = { global: "memoryGlobal", project: "memoryProject", concept: "memoryKnowledge" } as const;
+const labels = { global: "memoryGlobal", project: "memoryProject", concept: "memoryKnowledge", entry: "memoryProject" } as const;
 const categories = {
-  global: { kind: "global", icon: "sliders-horizontal", title: "memoryGlobal", hint: "memoryGlobalHint", empty: "memoryNoGlobal" },
-  project: { kind: "project", icon: "folder", title: "memoryProject", hint: "memoryProjectHint", empty: "memoryNoProject" },
-  all: { kind: "concept", icon: "library-big", title: "memoryAll", hint: "memoryKnowledgeHint", empty: "memoryNoConcepts" },
-  known: { kind: "concept", icon: "circle-check", title: "memoryKnown", hint: "memoryKnownHint", empty: "memoryNoKnown" },
-  learning: { kind: "concept", icon: "graduation-cap", title: "memoryLearning", hint: "memoryLearningHint", empty: "memoryNoLearning" },
-  graph: { kind: "concept", icon: "network", title: "knowledgeGraph", hint: "memoryGraphHint", empty: "memoryNoConcepts" },
+  project: { icon: "folder", title: "memoryProject", hint: "memoryProjectHint" },
+  global: { icon: "sliders-horizontal", title: "memoryGlobal", hint: "memoryGlobalHint" },
+  agent: { icon: "bot", title: "memoryAgent", hint: "memoryAgentHint" },
 } as const;
 type Category = keyof typeof categories;
 
@@ -43,32 +40,39 @@ export function openSource(plugin: Dendrite, ref: SourceRef) {
 }
 
 class MemoryEditor extends Modal {
-  constructor(private readonly plugin: Dendrite, private readonly edit: MemoryEdit) { super(plugin.app); }
+  constructor(private readonly plugin: Dendrite, private readonly edit: MemoryEdit, private readonly tagsOnly = false) {
+    super(plugin.app);
+  }
 
   onOpen() {
     const memory = this.plugin.memory!;
     const { draft, raw } = this.edit;
-    this.setTitle(t(raw === undefined ? "newMemory" : "memoryEdit") + " · " + t(labels[draft.kind]));
+    this.setTitle(t(this.tagsOnly ? "editProjectTags" : raw === undefined ? "newMemory" : "memoryEdit") + " · " + t(labels[draft.kind]));
     const form = this.contentEl.createEl("form", { cls: "dendrite-dialog" });
-    const text = (key: "memoryTitle" | "memoryAliases" | "memoryBody" | "approvedFolders", value: string, rows?: number) => {
+    const text = (key: "memoryTitle" | "memoryBody" | "approvedFolders" | "projectTags", value: string, rows?: number) => {
       const label = form.createEl("label", { text: t(key) });
       const field = rows ? label.createEl("textarea", { attr: { rows } }) : label.createEl("input", { attr: { maxlength: "120", required: "true" } });
       field.value = value;
       return field;
     };
-    const title = text("memoryTitle", draft.title);
-    const body = text("memoryBody", draft.body, 8);
-    const aliases = draft.kind === "concept" ? text("memoryAliases", draft.aliases.join("\n"), 2) : undefined;
-    const folders = draft.kind === "project" ? text("approvedFolders", draft.folders.join("\n"), 3) : undefined;
-    const status = draft.kind === "concept"
-      ? dropdown(form, t("allStatuses"), knowledgeStatuses.map(value => [value, t(value)] as const)) : undefined;
-    if (status) status.value = draft.status;
-    const linked = draft.kind === "concept" ? dropdown(form, t("memoryLinks"), memory.records()
-      .filter(entry => entry.kind === "concept" && entry.id !== draft.id).map(entry => [entry.id, entry.title] as const)) : undefined;
-    if (linked) {
-      linked.multiple = true;
-      linked.size = Math.max(1, Math.min(5, linked.options.length));
-      for (const option of linked.options) option.selected = draft.links.includes(option.value);
+    const title = this.tagsOnly ? undefined : text("memoryTitle", draft.title);
+    const body = this.tagsOnly ? undefined : text("memoryBody", draft.body, 8);
+    const folders = !this.tagsOnly && draft.kind === "project" ? text("approvedFolders", draft.folders.join("\n"), 3) : undefined;
+    const tags = draft.kind === "project" ? text("projectTags", (draft.tags ?? []).join("\n"), 3) : undefined;
+    if (tags) form.createEl("small", { text: t("projectTagsHint") });
+    const catalog = draft.kind === "entry" && draft.projectId ? memory.byId(draft.projectId)?.tags ?? [] : [];
+    const selectedTags: [string, HTMLInputElement][] = [];
+    if (catalog.length) {
+      const choices = form.createEl("fieldset", { cls: "dendrite-memory-tag-options" });
+      choices.createEl("legend", { text: t("projectTags") });
+      const selected = allowedMemoryTags(draft.tags, catalog);
+      for (const tag of catalog) {
+        const label = choices.createEl("label");
+        const check = label.createEl("input", { attr: { type: "checkbox" } });
+        check.checked = selected.includes(tag);
+        label.createSpan({ text: tag });
+        selectedTags.push([tag, check]);
+      }
     }
     if (draft.importedFrom) form.createEl("small", { text: t("importedFrom") + " · " + draft.importedFrom });
     const actions = form.createDiv("dendrite-controls");
@@ -76,27 +80,38 @@ class MemoryEditor extends Modal {
     const error = form.createEl("small", { attr: { role: "status" } });
     form.addEventListener("submit", event => {
       event.preventDefault();
-      if (submit.disabled || !title.value.trim()) return;
-      const nextStatus = knowledgeStatuses.find(value => value === status?.value) ?? draft.status;
+      if (submit.disabled || title && !title.value.trim()) return;
+      const rawTags = tags ? lines(tags.value) : [];
+      const catalog = memoryTags(rawTags);
+      if (tags && (rawTags.some(tag => !memoryTags([tag]).length) || rawTags.length > 24)) {
+        error.setText(t("invalidProjectTags"));
+        return;
+      }
       submit.disabled = true;
-      const fields = { ...draft, ...updateKnowledge(draft, nextStatus), title: title.value, body: body.value,
-        aliases: aliases ? lines(aliases.value) : draft.aliases, folders: folders ? lines(folders.value) : draft.folders,
-        links: linked ? [...linked.selectedOptions].map(option => option.value) : draft.links };
-      void memory.save({ draft: fields, raw }).then(() => {
+      const fields = { ...draft, title: title?.value ?? draft.title, body: body?.value ?? draft.body, folders: folders ? lines(folders.value) : draft.folders,
+        tags: tags ? catalog : selectedTags.filter(([, input]) => input.checked).map(([tag]) => tag) };
+      void memory.save({ draft: fields, raw }).then(async saved => {
+        if (saved.kind === "project" && raw === undefined) {
+          this.plugin.controller?.setProject(saved.id);
+          if (await this.plugin.controller?.flush() === false) new Notice(t("storageWrite"));
+        }
         new Notice(t("memorySaved"));
         this.close();
-      }).catch(failure => {
-        error.setText(t(failure instanceof Error && failure.message === "Duplicate concept" ? "memoryDuplicate" : "memoryFailed"));
-      }).finally(() => { submit.disabled = false; });
+      }).catch(() => error.setText(t("memoryFailed"))).finally(() => { submit.disabled = false; });
     });
-    if (raw !== undefined) actionButton(actions, t("trashMemory"), () => {
+    if (!this.tagsOnly && raw !== undefined) actionButton(actions, t("trashMemory"), () => {
       if (form.querySelector(".dendrite-trash-confirm")) return;
       const confirm = form.createDiv("dendrite-trash-confirm");
       confirm.createEl("p", { text: t("confirmTrash") });
       const trash = actionButton(confirm, t("trashMemory"), () => {
         if (submit.disabled) return;
         submit.disabled = trash.disabled = true;
-        void memory.trash(draft.id, raw).then(() => {
+        void memory.trash(draft.id, raw).then(async () => {
+          const controller = this.plugin.controller;
+          if (controller?.chat.conversation.projectId === draft.id) {
+            controller.setProject();
+            if (!(await controller.flush())) new Notice(t("storageWrite"));
+          }
           new Notice(t("trashed"));
           this.close();
         }).catch(() => error.setText(t("memoryFailed"))).finally(() => { submit.disabled = trash.disabled = false; });
@@ -109,7 +124,8 @@ class MemoryEditor extends Modal {
 
 class ImportMemory extends Modal {
   private closed = false;
-  constructor(private readonly plugin: Dendrite, private readonly kind: MemoryKind) { super(plugin.app); }
+  constructor(private readonly plugin: Dendrite, private readonly kind: "global" | "entry",
+    private readonly projectId?: string) { super(plugin.app); }
 
   onOpen() {
     this.setTitle(t("memoryImport"));
@@ -128,7 +144,7 @@ class ImportMemory extends Modal {
         const draft = newMemory(this.kind, path.split("/").at(-1)?.replace(/\.md$/iu, "") ?? "");
         this.close();
         this.plugin.showModal(new MemoryEditor(this.plugin,
-          { draft: { ...draft, body, importedFrom: "[[" + path.replace(/\.md$/iu, "") + "]]" } }));
+          { draft: { ...draft, projectId: this.projectId, body, importedFrom: "[[" + path.replace(/\.md$/iu, "") + "]]" } }));
       }).catch(() => status.setText(t("memoryFailed"))).finally(() => { submit.disabled = false; });
     });
   }
@@ -137,29 +153,36 @@ class ImportMemory extends Modal {
 }
 
 export class MemoryView extends ItemView {
-  private category: Category = "global";
-  private status = "";
+  private category: Category = "project";
+  private tag = "";
   private query = "";
   private results!: HTMLElement;
   private controls!: HTMLElement;
   private categoryNav!: HTMLElement;
-  private resultCount!: HTMLElement;
+  private resultCount?: HTMLElement;
+  private projectSelect?: HTMLSelectElement;
+  private filters?: HTMLElement;
+  private entryActions: HTMLButtonElement[] = [];
   private readonly categoryCounts = new Map<Category, HTMLElement>();
   private menuLifetime?: AbortController;
   private unsubscribe?: () => void;
   private unsubscribePlugin?: () => void;
   private project?: string;
+  private agentAvailable = false;
 
   constructor(leaf: WorkspaceLeaf, private readonly plugin: Dendrite) { super(leaf); }
   getViewType() { return memoryViewType; }
   getDisplayText() { return t("memory"); }
   getIcon() { return "brain"; }
 
+  private get agentPath() { return this.plugin.folder.trim() + "/Agent/" + agentMemoryFile; }
+
   async onOpen() {
     this.contentEl.empty();
     this.contentEl.addClass("dendrite", "dendrite-memory-view");
     workspaceHeader(this.contentEl, this.plugin, "memory");
     this.menuLifetime = new AbortController();
+    this.project = this.plugin.controller?.chat.conversation.projectId;
     const layout = this.contentEl.createDiv("dendrite-memory-layout");
     this.categoryNav = layout.createEl("nav", { cls: "dendrite-memory-nav", attr: { "aria-label": t("memory") } });
     const content = layout.createDiv("dendrite-memory-content");
@@ -171,7 +194,12 @@ export class MemoryView extends ItemView {
     this.unsubscribePlugin = this.plugin.subscribe(() => {
       if (!this.unsubscribe && this.plugin.memory) { this.subscribe(); this.renderItems(); }
       const project = this.plugin.controller?.chat.conversation.projectId;
-      if (project !== this.project) { this.project = project; this.renderItems(); }
+      if (project !== this.project) {
+        this.project = project;
+        this.tag = "";
+        this.renderItems();
+      }
+      if (this.category === "agent" && !!this.app.vault.getFileByPath(this.agentPath) !== this.agentAvailable) this.renderItems();
     });
   }
 
@@ -189,138 +217,165 @@ export class MemoryView extends ItemView {
     this.controls.empty();
     this.categoryNav.empty();
     this.categoryCounts.clear();
+    this.projectSelect = undefined;
+    this.resultCount = undefined;
+    this.filters = undefined;
+    this.entryActions = [];
+    this.categoryNav.createEl("small", { text: t("memoryUser"), cls: "dendrite-memory-nav-title" });
     for (const [id, config] of Object.entries(categories) as [Category, typeof categories[Category]][]) {
       const tab = iconButton(this.categoryNav, config.icon, t(config.title), () => {
         this.category = id;
-        this.status = "";
+        this.tag = "";
+        this.query = "";
         this.renderControls();
         this.renderItems();
         this.categoryNav.querySelector<HTMLElement>("[aria-current]")?.focus();
-      }, { text: true, cls: "dendrite-category" });
+      }, { text: true, cls: id === "agent" ? "dendrite-category dendrite-memory-agent-tab" : "dendrite-category" });
       if (this.category === id) tab.setAttribute("aria-current", "page");
-      this.categoryCounts.set(id, tab.createSpan({ cls: "dendrite-category-count", attr: { "aria-hidden": "true" } }));
+      if (id !== "agent") {
+        this.categoryCounts.set(id, tab.createSpan({ cls: "dendrite-category-count", attr: { "aria-hidden": "true" } }));
+      }
     }
     const config = categories[this.category];
     const top = this.controls.createDiv("dendrite-memory-heading");
     const title = top.createDiv();
     title.createEl("h2", { text: t(config.title) });
     title.createEl("p", { text: t(config.hint) });
+    if (this.category === "agent") return;
+
     const tools = top.createDiv("dendrite-memory-actions");
-    iconButton(tools, "upload", t("memoryImport"), () => {
-      if (this.plugin.memory) this.plugin.showModal(new ImportMemory(this.plugin, config.kind));
+    const kind = this.category === "global" ? "global" : "entry";
+    if (kind === "entry") iconButton(tools, "folder-plus", t("newProject"), () => this.create("project"), { text: true });
+    const importButton = iconButton(tools, "upload", t("memoryImport"), () => {
+      if (this.plugin.memory) this.plugin.showModal(new ImportMemory(this.plugin, kind, this.project));
     }, { text: true });
-    iconButton(tools, "plus", t("newMemory"), () => {
-      if (this.plugin.memory) this.plugin.showModal(new MemoryEditor(this.plugin, { draft: newMemory(config.kind) }));
-    }, { text: true, cls: "dendrite-primary" });
+    const createButton = iconButton(tools, "plus", t("newMemory"), () => this.create(kind), { text: true, cls: "dendrite-primary" });
+    if (kind === "entry") this.entryActions.push(importButton, createButton);
+
     const filters = this.controls.createDiv("dendrite-memory-tools");
+    if (this.category === "project") {
+      this.projectSelect = dropdown(filters, t("currentProject"), []);
+      this.projectSelect.addEventListener("change", () => {
+        this.plugin.controller?.setProject(this.projectSelect?.value || undefined);
+        void this.plugin.controller?.flush();
+      });
+    }
     const searchBox = filters.createDiv("dendrite-memory-search");
     setIcon(searchBox.createSpan({ attr: { "aria-hidden": "true" } }), "search");
     const search = searchBox.createEl("input", { attr: { type: "search", placeholder: t("memorySearch"), "aria-label": t("memorySearch") } });
     search.value = this.query;
     search.addEventListener("input", () => { this.query = search.value; this.renderItems(); });
-    if (this.category === "all" || this.category === "graph") {
-      const filter = dropdown(filters, t("allStatuses"), [["", t("allStatuses")],
-        ...knowledgeStatuses.map(value => [value, t(value)] as const)]);
-      filter.value = this.status;
-      filter.addEventListener("change", () => { this.status = filter.value; this.renderItems(); });
-    }
     this.resultCount = filters.createSpan({ cls: "dendrite-results-count", attr: { role: "status" } });
+    if (this.category === "project") this.filters = this.controls.createDiv("dendrite-memory-tags");
+  }
+
+  private create(kind: "entry" | "project" | "global") {
+    if (!this.plugin.memory || kind === "entry" && !this.project) return;
+    const draft = newMemory(kind);
+    if (kind === "entry") draft.projectId = this.project;
+    this.plugin.showModal(new MemoryEditor(this.plugin, { draft }));
+  }
+
+  private empty(message: Parameters<typeof t>[0]) {
+    const empty = this.results.createDiv("dendrite-memory-empty");
+    setIcon(empty.createDiv({ cls: "dendrite-empty-mark", attr: { "aria-hidden": "true" } }), categories[this.category].icon);
+    empty.createEl("p", { text: t(message) });
+    return empty;
   }
 
   private renderItems() {
     this.results.empty();
     const entries = this.plugin.memory?.records() ?? [];
+    const projects = entries.filter(entry => entry.kind === "project");
+    const selected = projects.find(project => project.id === this.project);
+    this.categoryCounts.get("global")?.setText(String(entries.filter(entry => entry.kind === "global").length));
+    this.categoryCounts.get("project")?.setText(String(projects.length));
+    if (this.category === "agent") {
+      this.agentAvailable = !!this.app.vault.getFileByPath(this.agentPath);
+      const box = this.empty(this.agentAvailable ? "memoryAgentReady" : "memoryAgentEmpty");
+      box.createEl("code", { text: this.agentPath });
+      if (this.agentAvailable) iconButton(box, "file-text", t("memoryOpen"), () => {
+        void this.app.workspace.openLinkText(this.agentPath, "", "tab");
+      }, { text: true });
+      return;
+    }
+
+    if (this.projectSelect) {
+      const select = this.projectSelect;
+      const key = JSON.stringify(projects.map(({ id, title }) => [id, title]));
+      if (select.dataset.projects !== key) {
+        select.empty();
+        select.createEl("option", { value: "", text: t("noProject") });
+        for (const project of projects) select.createEl("option", { value: project.id, text: project.title });
+        select.dataset.projects = key;
+      }
+      select.value = selected?.id ?? "";
+    }
+    for (const button of this.entryActions) button.disabled = !selected;
+    const catalog = selected?.tags ?? [];
+    if (this.tag && this.tag !== "!" && !catalog.includes(this.tag)) this.tag = "";
+    if (this.filters) {
+      this.filters.empty();
+      if (selected) {
+        iconButton(this.filters, "tags", t("editProjectTags"), () => this.edit(selected, true), { text: true });
+        for (const [id, label] of [["", t("allMemoryEntries")], ...catalog.map(tag => [tag, tag]), ["!", t("untaggedMemory")]]) {
+          const button = this.filters.createEl("button", { cls: "dendrite-memory-tag", text: label,
+            attr: { type: "button", "aria-pressed": String(id === this.tag) } });
+          button.onclick = () => {
+            this.tag = id;
+            const index = [...button.parentElement!.children].indexOf(button);
+            this.renderItems();
+            (this.filters?.children[index] as HTMLElement | undefined)?.focus();
+          };
+        }
+      }
+    }
     const query = normalizeTerm(this.query);
-    const inCategory = (entry: MemoryRecord, id: Category) => entry.kind === categories[id].kind
-      && (id !== "known" && id !== "learning" || entry.status === id);
-    for (const [id, label] of this.categoryCounts) label.setText(String(entries.filter(entry => inCategory(entry, id)).length));
-    const filtered = entries.filter(entry => inCategory(entry, this.category) && (!this.status || entry.status === this.status)
-      && [entry.title, ...entry.aliases].some(text => normalizeTerm(text).includes(query)));
-    this.resultCount.setText(t("entriesCount") + " · " + filtered.length);
+    const inView = entries.filter(entry => this.category === "global" ? entry.kind === "global"
+      : entry.kind === "entry" && entry.projectId === selected?.id);
+    const filtered = inView.filter(entry => {
+      const tags = allowedMemoryTags(entry.tags, catalog);
+      return (!this.tag || (this.tag === "!" ? !tags.length : tags.includes(this.tag)))
+        && [entry.title, ...entry.aliases, ...tags].some(text => normalizeTerm(text).includes(query));
+    });
+    this.resultCount?.setText(t("entriesCount") + " · " + filtered.length);
+    if (selected && this.category === "project" && !query && !this.tag) {
+      this.renderCard(this.results, selected, []);
+    }
     if (!filtered.length) {
-      const empty = this.results.createDiv("dendrite-memory-empty");
-      const config = categories[this.category];
-      setIcon(empty.createDiv({ cls: "dendrite-empty-mark", attr: { "aria-hidden": "true" } }), config.icon);
-      empty.createEl("h3", { text: t("noMemory") });
-      empty.createEl("p", { text: t(query || this.status ? "memoryNoSearch" : config.empty) });
+      this.empty(query || this.tag ? "memoryNoSearch" : this.category === "global" ? "memoryNoGlobal"
+        : selected ? "memoryNoEntries" : "memoryNoProject");
+      return;
     }
-    else if (this.category === "graph") this.renderGraph(filtered);
-    else {
-      const grid = this.results.createDiv("dendrite-memory-grid");
-      for (const entry of filtered) this.renderCard(grid, entry, entries);
-    }
+    const grid = this.results.createDiv("dendrite-memory-grid");
+    for (const entry of filtered) this.renderCard(grid, entry, allowedMemoryTags(entry.tags, catalog));
   }
 
-  private edit(entry: MemoryRecord) {
-    void this.plugin.memory?.edit(entry.id).then(edit => this.plugin.showModal(new MemoryEditor(this.plugin, edit)))
+  private edit(entry: MemoryRecord, tagsOnly = false) {
+    void this.plugin.memory?.edit(entry.id).then(edit => this.plugin.showModal(new MemoryEditor(this.plugin, edit, tagsOnly)))
       .catch(() => new Notice(t("memoryFailed")));
   }
 
-  private renderCard(grid: HTMLElement, entry: MemoryRecord, entries: MemoryRecord[]) {
+  private renderCard(grid: HTMLElement, entry: MemoryRecord, tags: string[]) {
     const card = grid.createEl("article", { cls: "dendrite-memory-card" });
     const header = card.createDiv("dendrite-memory-card-header");
-    const heading = header.createDiv();
-    heading.createEl("strong", { text: entry.title });
-    if (entry.kind === "concept") heading.createSpan({ cls: "dendrite-knowledge-status status-" + entry.status, text: t(entry.status) });
-    if (entry.aliases.length) card.createEl("small", { text: entry.aliases.join(", ") });
+    const title = header.createEl("button", { cls: "dendrite-memory-title", text: entry.title, attr: { type: "button" } });
+    title.onclick = () => this.edit(entry);
     const actions: MenuAction[] = [
       { icon: "pencil", label: t("memoryEdit"), description: t("memoryEditHint"), run: () => this.edit(entry) },
       { icon: "file-text", label: t("memoryOpen"), description: t("memoryOpenHint"),
         run: () => { void this.app.workspace.openLinkText(entry.path, "", "tab"); } },
     ];
-    if (entry.kind === "project") {
-      actions.push({ icon: "check", label: t("useProject"), description: t("useProjectHint"), run: () => {
-        this.plugin.controller?.setProject(entry.id);
-        void this.plugin.controller?.flush();
-      }, disabled: this.plugin.controller?.chat.conversation.projectId === entry.id });
-    }
-    if (entry.undo) actions.push({ icon: "undo-2", label: t("undoKnown"), description: t("undoKnownHint"), run: () => {
-      void this.plugin.memory?.undo(entry.id).catch(() => new Notice(t("memoryFailed")));
-    } });
     menuButton(header, "ellipsis", t("memoryEntryTools"), () => actions, { signal: this.menuLifetime?.signal });
-    const links = card.createDiv("dendrite-memory-links");
-    for (const id of entry.links) {
-      const linked = entries.find(item => item.id === id);
-      if (linked) iconButton(links, "link", linked.title, () => this.edit(linked), { text: true });
+    if (tags.length) {
+      const row = card.createDiv("dendrite-memory-tags");
+      for (const tag of tags) row.createSpan({ cls: "dendrite-memory-tag", text: tag });
     }
+    const links = card.createDiv("dendrite-memory-links");
     for (const ref of entry.sources) {
       const branch = this.plugin.controller?.branch(ref.branchId);
       if (branch) iconButton(links, "corner-up-left", t("sourceBranch") + " · " + branch.title, () => openSource(this.plugin, ref), { text: true });
     }
     if (entry.importedFrom) card.createEl("small", { text: t("importedFrom") + " · " + entry.importedFrom });
-  }
-
-  private renderGraph(entries: MemoryRecord[]) {
-    const graph = this.results.createDiv("dendrite-knowledge-graph");
-    graph.style.height = (Math.ceil(entries.length / 3) * 100) + "px";
-    const nodes = new Map(entries.map((entry, index) =>
-      [entry.id, { x: 16 + (index % 3) * 200, y: 16 + Math.floor(index / 3) * 100 }]));
-    const edges = new Set<string>();
-    for (const entry of entries) {
-      const from = nodes.get(entry.id)!;
-      for (const id of entry.links) {
-        const to = nodes.get(id);
-        const key = [entry.id, id].sort().join(":");
-        if (!to || to === from || edges.has(key)) continue;
-        edges.add(key);
-        const dx = to.x - from.x;
-        const dy = to.y - from.y;
-        const line = graph.createDiv("dendrite-knowledge-line");
-        line.style.left = (from.x + 82) + "px";
-        line.style.top = (from.y + 31) + "px";
-        line.style.width = Math.hypot(dx, dy) + "px";
-        line.style.transform = "rotate(" + Math.atan2(dy, dx) + "rad)";
-      }
-    }
-    for (const entry of entries) {
-      const point = nodes.get(entry.id)!;
-      const node = actionButton(graph, "", () => this.edit(entry));
-      node.className = "dendrite-knowledge-node status-" + entry.status;
-      labelAction(node, entry.title + " · " + t(entry.status));
-      node.style.left = point.x + "px";
-      node.style.top = point.y + "px";
-      node.createEl("strong", { text: entry.title });
-      node.createEl("small", { text: t(entry.status) });
-    }
   }
 }

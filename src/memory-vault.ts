@@ -6,9 +6,9 @@ import type { ContextSource } from "./context.ts";
 import { contextLimits, inside, scopedPath } from "./context-types.ts";
 import type { ContextSettings } from "./context-types.ts";
 import { record } from "./domain.ts";
-import { approvedFolders, findConcepts, isApproved, memoryHeader, movedPath, newMemory, normalizeTerm,
-  rankMetadata, readMemoryHeader, terms, undoKnowledge, updateKnowledge } from "./memory.ts";
-import type { KnowledgeStatus, MemoryDraft, MemoryEntry, MemoryRecord, SourceRef } from "./memory.ts";
+import { allowedMemoryTags, approvedFolders, findConcepts, isApproved, memoryHeader, memoryTags, movedPath, newMemory,
+  normalizeTerm, rankMetadata, readMemoryHeader, terms } from "./memory.ts";
+import type { MemoryDraft, MemoryEntry, MemoryRecord, MemorySuggestion, SourceRef } from "./memory.ts";
 
 export type MemoryEdit = { draft: MemoryDraft; raw?: string };
 export const externalNoteId = (path: string) => "note:" + path;
@@ -16,12 +16,14 @@ export const memorySourceId = (id: string) => "memory:" + id;
 
 export class MemoryVault {
   readonly folder: string;
+  private readonly agentFolder: string;
   private readonly changes = new Set<() => void>();
   private readonly recent = new Map<string, MemoryEntry>();
   private writes: Promise<unknown> = Promise.resolve();
 
   constructor(private readonly app: App, private readonly base: string, folder: string) {
     this.folder = folder + "/Memory";
+    this.agentFolder = folder + "/Agent";
   }
 
   subscribe(listener: () => void) {
@@ -88,9 +90,7 @@ export class MemoryVault {
 
   appendProject(projectId: string | undefined, fallbackTitle: string, content: string, source: SourceRef): Promise<MemoryRecord> {
     return this.serial(async () => {
-      const projects = this.records().filter(item => item.kind === "project");
-      const project = projects.find(item => item.id === projectId)
-        ?? projects.find(item => normalizeTerm(item.title) === normalizeTerm(fallbackTitle));
+      const project = this.findProject(projectId, fallbackTitle);
       const edit = project ? await this.edit(project.id) : { draft: newMemory("project", fallbackTitle) };
       const body = edit.draft.body.replace(/\r\n/gu, "\n").trim();
       const note = content.replace(/\r\n/gu, "\n").trim();
@@ -106,30 +106,31 @@ export class MemoryVault {
     });
   }
 
-  selectConcept(title: string, id: string | undefined, status: KnowledgeStatus, source: SourceRef): Promise<MemoryRecord> {
+  recordExplanation(projectId: string | undefined, fallbackTitle: string, proposal: MemorySuggestion, source: SourceRef) {
     return this.serial(async () => {
-      const matches = findConcepts(this.records(), title);
-      const chosen = id ? matches.find(item => item.id === id) : matches.length === 1 ? matches[0] : undefined;
-      if ((id || matches.length) && !chosen) throw new Error("Ambiguous concept");
-      const edit = chosen ? await this.edit(chosen.id) : { draft: newMemory("concept", title) };
-      return this.persist({ ...edit, draft: { ...edit.draft, ...updateKnowledge(edit.draft, status, source) } });
+      const project = this.findProject(projectId, fallbackTitle)
+        ?? await this.persist({ draft: newMemory("project", fallbackTitle) });
+      const existing = this.records().filter(item => item.kind === "entry" && item.projectId === project.id);
+      if (existing.some(item => item.sources.some(ref => ref.branchId === source.branchId && ref.messageId === source.messageId))) {
+        return project;
+      }
+      for (const entry of existing.filter(item => normalizeTerm(item.title) === normalizeTerm(proposal.title))) {
+        if ((await this.edit(entry.id)).draft.body.trim() === proposal.body) return project;
+      }
+      await this.persist({ draft: { ...newMemory("entry", proposal.title), projectId: project.id,
+        body: proposal.body + "\n", tags: proposal.tags, sources: [source] } });
+      return project;
     });
   }
 
-  mark(id: string, status: KnowledgeStatus, source?: SourceRef): Promise<MemoryRecord> {
-    return this.changeKnowledge(id, entry => updateKnowledge(entry, status, source));
-  }
-
-  undo(id: string): Promise<MemoryRecord> {
-    return this.changeKnowledge(id, undoKnowledge);
-  }
-
-  private changeKnowledge(id: string, change: (entry: MemoryEntry) => MemoryEntry) {
-    return this.serial(async () => {
-      const edit = await this.edit(id);
-      if (edit.draft.kind !== "concept") throw new Error("Not a concept");
-      return this.persist({ ...edit, draft: { ...edit.draft, ...change(edit.draft) } });
-    });
+  private findProject(id: string | undefined, fallbackTitle: string) {
+    const projects = this.records().filter(item => item.kind === "project");
+    if (id !== undefined) {
+      const project = projects.find(item => item.id === id);
+      if (!project) throw new Error("Project unavailable");
+      return project;
+    }
+    return projects.find(item => normalizeTerm(item.title) === normalizeTerm(fallbackTitle));
   }
 
   async trash(id: string, raw: string) {
@@ -183,8 +184,11 @@ export class MemoryVault {
       const query = new Set(terms(prompt).filter(word => word.length > 2));
       for (const entry of entries.filter(item => item.kind === "project" && item.id === projectId)) managed("project", entry);
       for (const entry of entries.filter(item => item.kind === "global").slice(0, 8)) managed("global", entry);
-      for (const entry of entries.filter(item => item.kind === "concept" && item.status === "known"
-        && [item.title, ...item.aliases].flatMap(terms).some(word => query.has(word))).slice(0, 5)) managed("knowledge", entry);
+      const tags = (projectId ? byId.get(projectId)?.tags : undefined) ?? [];
+      for (const entry of entries.filter(item => item.kind === "entry" && item.projectId === projectId
+        && [item.title, ...allowedMemoryTags(item.tags, tags)].flatMap(terms).some(word => query.has(word))).slice(0, 5)) {
+        managed("project", entry);
+      }
       for (const note of rankMetadata(prompt, this.metadataIn(folders), folders)) {
         if (!entries.some(entry => entry.path === note.path)) schedule("retrieved", externalNoteId(note.path), note.path,
           () => this.importNote(note.path));
@@ -204,8 +208,10 @@ export class MemoryVault {
       const path = todo.pop()!;
       if (visited.has(path)) continue;
       visited.add(path);
+      if (path === this.agentFolder || inside(path, this.agentFolder)) continue;
       const folder = this.app.vault.getFolderByPath(path);
       for (const item of folder?.children ?? []) {
+        if (item.path === this.agentFolder) continue;
         if (item instanceof TFolder && isApproved(item.path, folders)) todo.push(item.path);
         if (!(item instanceof TFile) || item.extension !== "md" || !isApproved(item.path, folders) || paths.has(item.path)) continue;
         paths.add(item.path);
@@ -240,7 +246,10 @@ export class MemoryVault {
       const entry = records.find(item => item.id === id);
       return entry && entry.id !== draft.id ? ["[[" + entry.path.replace(/\.md$/u, "") + "]]"] : [];
     });
-    const header = memoryHeader({ ...draft, title, aliases, folders, related });
+    const project = draft.kind === "entry" && records.find(entry => entry.kind === "project" && entry.id === draft.projectId);
+    if (draft.kind === "entry" && !project) throw new Error("Project unavailable");
+    const tags = project ? allowedMemoryTags(draft.tags, project.tags ?? []) : memoryTags(draft.tags);
+    const header = memoryHeader({ ...draft, title, aliases, folders, related, tags });
     const old = raw === undefined ? undefined : this.byId(draft.id);
     if (raw !== undefined && !old) throw new Error("Memory record unavailable");
     const path = old?.path ?? this.folder + "/" + draft.kind + "-" + draft.id + ".md";

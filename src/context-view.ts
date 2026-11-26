@@ -27,7 +27,8 @@ class PinPicker extends SuggestModal<NotePin> {
     const memory = this.plugin.memory;
     if (!memory) return [];
     const projectId = this.plugin.controller?.chat.conversation.projectId;
-    const records = memory.records();
+    const records = memory.records().filter(entry => entry.kind !== "concept"
+      && (entry.kind !== "entry" || entry.projectId === projectId));
     const managed = records.map(entry => ({ path: entry.path, memoryId: entry.id }));
     const known = new Set(managed.map(pin => pin.path));
     const names = new Map(records.map(entry => [entry.id, entry.title]));
@@ -75,7 +76,7 @@ class SummaryDialog extends Modal {
       status.setText(t("planning"));
       const settings = this.branch.context ?? defaultContext;
       const data = history.slice(0, count).map(item => ({ role: "user" as const, content: JSON.stringify(item) }));
-      void this.plugin.askForDraft("summary", data, this.cancellation.signal, settings.budget - settings.reserve, this.branch)
+      void this.plugin.draftSummary(data, this.cancellation.signal, settings.budget - settings.reserve, this.branch)
         .then(result => { if (!this.cancellation.signal.aborted) { summary.value = result; status.empty(); } })
         .catch(() => { if (!this.cancellation.signal.aborted) status.setText(t("draftFailed")); })
         .finally(() => { draft.disabled = submit.disabled = false; });

@@ -240,14 +240,14 @@ test("project memory is handed to the host only after a complete, persisted, wri
       capabilities: () => ({ effort: false, modelSelection: false, quota: false }),
       async *stream(): AsyncGenerator<StreamEvent> {
         yield { type: "delta", text: "The decision is confirmed." };
-        yield { type: "project-memory", text: "The release color is amber." };
+        yield { type: "project-memory", suggestion: { title: "Release color", body: "The release color is amber.", tags: [] } };
         if (complete) yield { type: "complete" };
       },
     };
     const captured: string[] = [];
     await controller.send(fixture, request.model, undefined, controller.root, request, text => {
       assert.equal(parseChat(stored).branches[0].turns[0].assistant.status, "complete");
-      captured.push(text);
+      captured.push(text.body);
     });
     assert.deepEqual(captured, expected ? ["The release color is amber."] : []);
   }

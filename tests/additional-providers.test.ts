@@ -56,10 +56,19 @@ test("Codex reserves structured memory for writable chat and separates it from t
   assert.equal(codexArgs(enabled, "schema.json").includes("--output-schema"), true);
   assert.equal(codexArgs({ ...enabled, permission: "read-only" }, "schema.json").includes("--output-schema"), false);
   assert.equal(codexArgs({ ...enabled, purpose: "summary" }, "schema.json").includes("--output-schema"), false);
-  assert.match(codexInput(enabled), /lasting project decision/u);
-  assert.deepEqual(codexStructuredReply(JSON.stringify({ answer: "Done", project_memory: "Use two-space indentation." })),
-    { answer: "Done", memory: "Use two-space indentation." });
-  assert.deepEqual(codexStructuredReply(JSON.stringify({ answer: "Done", project_memory: "![[Private note]]" })),
+  const catalog = ["Formatting", "Architecture"];
+  const body = "Use two-space indentation.";
+  const input = codexInput({ ...enabled, projectTags: catalog, agentMemory: true });
+  assert.match(input, /lasting project decision/u);
+  assert.match(input, /project_tags.*Formatting/u);
+  assert.match(input, /MEMORY\.md/u);
+  assert.doesNotMatch(codexInput({ ...enabled, agentMemory: true, purpose: "summary" }), /MEMORY\.md|project_tags/u);
+  assert.deepEqual(codexStructuredReply(JSON.stringify({ answer: "Done",
+    project_memory: { title: "Indentation", body, tags: ["formatting", "Formatting", "Invented"] } }), catalog),
+    { answer: "Done", memory: { title: "Indentation", body, tags: ["Formatting"] } });
+  assert.deepEqual(codexStructuredReply(JSON.stringify({ answer: "Done",
+    project_memory: { title: "Private content", body: "![[Private note]]", tags: [] } })), { answer: "Done", memory: undefined });
+  assert.deepEqual(codexStructuredReply(JSON.stringify({ answer: "Done", project_memory: null })),
     { answer: "Done", memory: undefined });
   assert.equal(codexStructuredReply("ordinary progress"), undefined);
 });

@@ -1,5 +1,6 @@
 import { setTimeout as delay } from "node:timers/promises";
 import type { ErrorCode, ProviderId, Usage } from "./domain.ts";
+import type { MemorySuggestion } from "./memory.ts";
 import type { QuotaSnapshot, UsagePurpose } from "./usage.ts";
 
 export const effortLevels = ["none", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
@@ -13,6 +14,8 @@ export type Request = {
   effort?: Effort;
   permission?: CodexPermission;
   autoProjectMemory?: boolean;
+  projectTags?: string[];
+  agentMemory?: boolean;
   mode: "chat";
   instructions?: string;
   purpose?: Exclude<UsagePurpose, "chat">;
@@ -22,7 +25,7 @@ export type Model = { id: string; label: string; efforts?: Effort[] };
 export type StreamEvent =
   | { type: "delta"; text: string }
   | { type: "usage"; usage: Usage }
-  | { type: "project-memory"; text: string }
+  | { type: "project-memory"; suggestion: MemorySuggestion }
   | { type: "complete" }
   | { type: "error"; code: ErrorCode };
 

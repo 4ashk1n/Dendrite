@@ -1,5 +1,5 @@
 import { ChatDocuments } from "./chat-documents.ts";
-import { Component, MarkdownRenderer, Notice, setIcon } from "obsidian";
+import { Component, MarkdownRenderer, setIcon } from "obsidian";
 import { lineage } from "./branches.ts";
 import { actionButton, ConfirmArchive, MergeDialog, TextDialog } from "./branch-dialogs.ts";
 import type { ChatController } from "./controller.ts";
@@ -8,7 +8,6 @@ import { runningBadge, updateRunTime } from "./generation-ui.ts";
 import { t } from "./i18n.ts";
 import type Dendrite from "./main.ts";
 import { safeMarkdown } from "./markdown.ts";
-import { ConceptDialog } from "./concepts-view.ts";
 import { ContextInspector } from "./context-view.ts";
 import { defaultContext } from "./context-types.ts";
 import { RewriteDialog } from "./rewrite-view.ts";
@@ -57,7 +56,6 @@ export class Transcript extends Component {
   private readonly attachments: ChatDocuments;
   private savedScroll?: Scroll;
   private selection?: { messageId: string; start?: number; end?: number; menu: HTMLElement };
-  private unsubscribeMemory?: () => void;
 
   constructor(
     readonly el: HTMLElement,
@@ -141,7 +139,6 @@ export class Transcript extends Component {
   }
 
   onload() {
-    if (this.branch.learning) this.unsubscribeMemory = this.plugin.memory?.subscribe(() => this.updateHeader());
     this.update();
   }
 
@@ -151,7 +148,6 @@ export class Transcript extends Component {
     if (!this.restoring) this.captureScroll();
     this.closed = true;
     this.listeners.abort();
-    this.unsubscribeMemory?.();
     if (this.scrollFrame !== undefined) this.el.win.cancelAnimationFrame(this.scrollFrame);
     if (this.restoreFrame !== undefined) this.el.win.cancelAnimationFrame(this.restoreFrame);
     this.el.remove();
@@ -266,18 +262,6 @@ export class Transcript extends Component {
       ], options);
       return;
     }
-    const entry = branch.learning && this.plugin.memory?.byId(branch.learning.conceptId);
-    if (entry) {
-      actions.createSpan({ text: t(entry.status), cls: "dendrite-state-label", attr: { title: entry.title } });
-      if (entry.status !== "known") iconButton(actions, "check", t("understood"), () => {
-        const last = branch.turns.at(-1)?.assistant;
-        const source = { branchId: branch.id, ...(last && last.status !== "streaming" ? { messageId: last.id } : {}) };
-        void this.plugin.memory?.mark(entry.id, "known", source).catch(() => new Notice(t("memoryFailed")));
-      }, { text: true });
-      if (entry.undo) menu.push({ icon: "undo-2", label: t("undoKnown"), description: t("undoKnownHint"), run: () => {
-        void this.plugin.memory?.undo(entry.id).catch(() => new Notice(t("memoryFailed")));
-      } });
-    }
     menu.push({ icon: "pencil", label: t("renameBranch"), description: t("renameHint"), run: () => this.plugin.showModal(
       new TextDialog(this.plugin.app, t("renameBranch"), branch.title, value => controller.rename(branch, value))) });
     if (branch !== controller.root) menu.push({ icon: "archive", label: t("archiveBranch"), description: t("archiveHint"),
@@ -309,8 +293,6 @@ export class Transcript extends Component {
             const revision = this.fork(turn.user.id, { revision: true });
             void this.plugin.send(undefined, revision);
           } },
-        { icon: "graduation-cap", label: t("checkConcepts"), description: t("conceptsActionHint"),
-          disabled: !answer.content.trim(), run: () => this.plugin.showModal(new ConceptDialog(this.plugin, branch, answer)) },
       ]);
     const status = reply.article.createEl("small", { cls: "dendrite-reply-status", attr: { role: "status" } });
     const retry = iconButton(reply.actions, "rotate-ccw", t("retry"), () => { void this.plugin.send(turn, branch); });

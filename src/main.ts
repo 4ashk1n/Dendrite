@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { shell } from "electron";
 import { FileSystemAdapter, Modal, Notice, Plugin, PluginSettingTab, Setting } from "obsidian";
 import type { App, Vault, WorkspaceLeaf } from "obsidian";
-import { CodexProvider, ExternalProvider, externalConnection } from "./additional-providers.ts";
+import { CodexProvider, ExternalProvider, codexMemoryContext, externalConnection } from "./additional-providers.ts";
 import type { ExternalConnection } from "./additional-providers.ts";
 import { ContextDocuments } from "./documents.ts";
 import { ChatController } from "./controller.ts";
@@ -21,7 +21,9 @@ import { resolveHistory } from "./branches.ts";
 import { buildContext, contextInstructions, estimate } from "./context.ts";
 import type { PreparedContext } from "./context.ts";
 import { contextLimits, defaultContext } from "./context-types.ts";
-import { projectMemoryCommand, projectMemorySuggestion } from "./memory.ts";
+import type { ContextSettings } from "./context-types.ts";
+import { memorySuggestion, projectMemoryCommand } from "./memory.ts";
+import type { MemorySuggestion } from "./memory.ts";
 import { MemoryVault } from "./memory-vault.ts";
 import { MemoryView, memoryViewType } from "./memory-view.ts";
 import type { Request } from "./provider.ts";
@@ -297,11 +299,15 @@ export default class Dendrite extends Plugin {
     if (provider.id === "codex") this.codexPermission = saved.permission === "read-only" ? "read-only" : "workspace-write";
   }
 
-  private requestOptions() {
+  private requestOptions(settings?: ContextSettings, projectId?: string) {
+    const agentMemory = settings?.mode === "full" || settings?.mode === "smart";
+    const autoProjectMemory = agentMemory && this.autoProjectMemory && this.codexPermission === "workspace-write";
     return {
       ...(this.effort ? { effort: this.effort } : {}),
       ...(this.provider.id === "codex" ? { permission: this.codexPermission,
-        autoProjectMemory: this.autoProjectMemory && this.codexPermission === "workspace-write" } : {}),
+        ...(agentMemory ? { agentMemory: true } : {}),
+        ...(autoProjectMemory ? { autoProjectMemory, projectTags: (projectId && this.memory?.byId(projectId)?.tags) || [] } : {}),
+      } : {}),
     };
   }
 
@@ -425,12 +431,13 @@ export default class Dendrite extends Plugin {
     const linkedIds = new Set(branch.documents);
     const documents = (chat.ui.documents ?? []).filter(document => linkedIds.has(document.id));
     const documentVersions = documents.map(({ id, path }) => [id, path, this.app.vault.getFileByPath(path)?.stat]);
-    const revision = JSON.stringify([prompt, history, settings, branch.summary, projectId, provider, model, this.requestOptions(), documentVersions]);
-    return { revision, history, prompt, settings, projectId, provider, model, documents };
+    const options = this.requestOptions(settings, projectId);
+    const revision = JSON.stringify([prompt, history, settings, branch.summary, projectId, provider, model, options, documentVersions]);
+    return { revision, history, prompt, settings, projectId, provider, model, documents, options };
   }
 
   async preview(branch: Branch, retry?: Turn): Promise<ContextPreview> {
-    const { revision, history, prompt, settings, projectId, provider, model, documents } = this.contextState(branch, retry);
+    const { revision, history, prompt, settings, projectId, provider, model, documents, options } = this.contextState(branch, retry);
     const summary = branch.summary;
     const quote = branch.forkKind === "fork" && !branch.detachedParent ? branch.anchor : undefined;
     const [memory, files] = await Promise.all([
@@ -439,9 +446,11 @@ export default class Dendrite extends Plugin {
     ]);
     const supplied = new Set(files?.filter(file => file.text).map(file => file.label));
     const sources = [...files ?? [], ...memory?.filter(source => !supplied.has(source.label)) ?? []];
-    const plan = buildContext({ prompt, history, settings, summary, quote, sources });
+    const providerContext = provider === "codex" ? codexMemoryContext(options)
+      + ("projectTags" in options ? JSON.stringify({ project_tags: options.projectTags }) : "") : undefined;
+    const plan = buildContext({ prompt, history, settings, summary, quote, sources, providerContext });
     return { branchId: branch.id, revision, provider, plan, request: {
-      requestId: randomUUID(), mode: "chat", model, ...this.requestOptions(), messages: plan.messages, instructions: plan.instructions,
+      requestId: randomUUID(), mode: "chat", model, ...options, messages: plan.messages, instructions: plan.instructions,
     } };
   }
 
@@ -476,14 +485,14 @@ export default class Dendrite extends Plugin {
     const controller = this.controller;
     const project = controller?.chat.conversation.projectId;
     const projectTitle = controller?.root.title.trim() || t("memoryProject");
-    let suggestion: string | undefined;
+    let suggestion: MemorySuggestion | undefined;
     const sending = controller?.send(provider, preview.request.model, retry, branch, preview.request,
-      text => { suggestion = projectMemorySuggestion(text); });
+      proposal => { suggestion = memorySuggestion(proposal); });
     onStart?.();
     const turn = await sending;
     if (suggestion && turn && controller === this.controller && controller && !this.unloaded && this.autoProjectMemory) {
       try {
-        const entry = await this.memory?.appendProject(project, projectTitle, suggestion,
+        const entry = await this.memory?.recordExplanation(project, projectTitle, suggestion,
           { branchId: branch.id, messageId: turn.assistant.id });
         if (entry && !this.unloaded && controller === this.controller) {
           if (controller.chat.conversation.projectId === project) controller.setProject(entry.id);
@@ -538,16 +547,14 @@ export default class Dendrite extends Plugin {
     if (!this.unloaded) void this.quota.refresh(this.provider, navigator.onLine, this.provider.id === "codex" || !!this.auth?.account);
   }
 
-  async askForDraft(purpose: "summary" | "concepts", data: Request["messages"], signal: AbortSignal, budget: number, branch: Branch) {
-    const instruction = contextInstructions + (purpose === "concepts"
-      ? " Return only a JSON array of up to eight short technical concept names from the selected answer, in its language."
-      : " Summarize the supplied history in its language. Preserve decisions, open questions and important facts.");
-    const prompt = purpose === "concepts" ? "List the concepts in the selected answer." : "Draft a concise summary of this history.";
+  async draftSummary(data: Request["messages"], signal: AbortSignal, budget: number, branch: Branch) {
+    const instruction = contextInstructions + " Summarize the supplied history in its language. Preserve decisions, open questions and important facts.";
+    const prompt = "Draft a concise summary of this history.";
     const messages = [...data, { role: "user" as const, content: prompt }];
     if (estimate(instruction) + messages.reduce((sum, item) => sum + estimate(item.content), 0) > budget) {
       throw new DraftToolError("draftFailed");
     }
-    return this.runAuxiliary(branch, purpose, instruction, messages, contextLimits.noteBytes, signal);
+    return this.runAuxiliary(branch, "summary", instruction, messages, contextLimits.noteBytes, signal);
   }
 
   async rewritePrompt(branch: Branch, original: string, signal: AbortSignal) {

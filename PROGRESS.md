@@ -71,3 +71,10 @@ Earlier host checks covered knowledge undo, scoped reads, exact dispatch, native
 - Optional Codex project memory uses the existing writable chat turn to suggest one short entry. Dendrite saves it to managed project Markdown with answer provenance after a completed reply. Smart context includes the selected project's memory.
 - The usage chart, totals and recent requests exclude Mock. Codex shows the remaining percentages and reset times reported by the main account bucket through App Server. The direct ChatGPT adapter still shows quota as unavailable.
 - Checks on 2026-11-26: typecheck, lint, 50 tests, build. Isolated Obsidian verified chat import, request context, graph linkage, detach, narrow layout, Mock filtering, quota rendering and project memory with simulated provider data. After plugin reload, isolated Obsidian reused local Codex authorization and rendered two actual account quota windows without inference.
+
+## Tagged user memory and agent memory
+
+- The Memory panel now offers project entries, global preferences and a separate Agent memory view. Removed concept review, learning status actions and the knowledge graph from the interface. Existing notes and branches are preserved.
+- A project defines its tag catalog. The regular Codex reply can suggest one standalone entry with a title, explanation and tags. The store validates tags and saves the originating reply. Smart context can retrieve matching notes from the active project.
+- Agent working notes use `Agent/MEMORY.md` with the existing Codex workspace permissions. Automatic user-note retrieval excludes the Agent folder.
+- Checks on 2026-11-26: typecheck, lint, 52 tests, build. Isolated Obsidian verified tag editing, project and tag filtering, simulated Codex suggestions, provenance, narrow layout, storage after reload and separation from agent notes.

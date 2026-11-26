@@ -74,13 +74,13 @@ const priorities: Record<SourceKind, number> = { pin: 0, document: 0, project: 1
 
 export function buildContext(input: {
   prompt: string; quote?: Anchor; history: HistoryItem[]; settings: ContextSettings;
-  summary?: Summary; sources?: ContextSource[];
+  summary?: Summary; sources?: ContextSource[]; providerContext?: string;
 }): PreparedContext {
   const { settings, history, summary } = input;
   const prompt = input.prompt.trim();
   const instruction = part("instructions", "instructions", [], true);
-  instruction.tokens = estimate(contextInstructions);
-  instruction.instruction = contextInstructions;
+  instruction.instruction = input.providerContext ? contextInstructions + "\n" + input.providerContext : contextInstructions;
+  instruction.tokens = estimate(instruction.instruction);
   const question = part("prompt", "prompt", [{ role: "user", content: prompt }], true);
   const quote = settings.mode !== "minimal" && input.quote?.quote
     ? part("quote", "quote", [reference("quote", input.quote.messageId, input.quote.quote)], true) : undefined;

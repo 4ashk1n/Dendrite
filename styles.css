@@ -463,34 +463,33 @@
 .dendrite-memory-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap: var(--d-space-3); }
 .dendrite-memory-card { padding: var(--d-space-4); min-width: 0; border: 1px solid var(--d-border); border-radius: var(--d-radius); background: var(--d-bg); }
 .dendrite-memory-card-header { justify-content: space-between; align-items: flex-start; }
-.dendrite-memory-card strong { overflow-wrap: anywhere; font-size: 15px; }
+.dendrite button.dendrite-memory-title {
+  justify-content: flex-start; min-width: 0; min-height: 32px; height: auto; padding: 4px;
+  text-align: start; white-space: normal; overflow-wrap: anywhere; font-weight: 650; box-shadow: none; background: transparent;
+}
+.dendrite button.dendrite-memory-title:hover { background: var(--background-modifier-hover); }
+.dendrite-memory-nav-title { padding: 4px 8px; flex-shrink: 0; color: var(--text-muted); }
+.dendrite .dendrite-memory-agent-tab { margin-block-start: 8px; }
+.dendrite-memory-actions { flex-wrap: wrap; }
+.dendrite-memory-tags, .dendrite-memory-tag-options { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; }
+.dendrite-memory-content > div:first-child > .dendrite-memory-tags { margin-bottom: 12px; }
+.dendrite-memory-tag-options { border: 1px solid var(--background-modifier-border); border-radius: 8px; margin: 0; }
+.dendrite .dendrite-memory-tag-options label, .dendrite-dialog .dendrite-memory-tag-options label {
+  display: flex; align-items: center; gap: 4px; padding: 4px;
+}
+.dendrite .dendrite-memory-tag {
+  max-width: 100%; height: auto; padding: 4px 8px; overflow-wrap: anywhere; white-space: normal;
+  border-radius: 12px; font-size: 12px; color: var(--text-muted); background: var(--background-secondary); box-shadow: none;
+}
+.dendrite button.dendrite-memory-tag:hover, .dendrite button.dendrite-memory-tag[aria-pressed="true"] {
+  background: var(--background-modifier-hover); color: var(--text-normal);
+}
+.dendrite-memory-results > .dendrite-memory-card { margin-bottom: 12px; }
 .dendrite-memory-card > small { display: block; color: var(--d-muted); }
-.dendrite-knowledge-status { display: block; color: var(--d-muted); font-size: 12px; }
-.dendrite-knowledge-status.status-known { color: var(--color-green); }
-.dendrite-knowledge-status.status-learning { color: var(--color-orange); }
 .dendrite-memory-links { flex-wrap: wrap; margin-top: var(--d-space-2); }
 .dendrite-memory-links:empty { display: none; }
 .dendrite-memory-links button.dendrite-action { max-width: 100%; }
 .dendrite-memory-empty { min-height: 65%; border: 1px dashed var(--d-border); border-radius: var(--d-radius); }
-.dendrite-knowledge-graph {
-  min-width: 600px;
-  position: relative;
-  border: 1px solid var(--d-border);
-  border-radius: var(--d-radius);
-  background: radial-gradient(circle, var(--d-border) 1px, transparent 1.3px) 0 0 / 18px 18px var(--d-surface);
-}
-.dendrite-knowledge-line,
-.dendrite-knowledge-node { position: absolute; }
-.dendrite-knowledge-line { border-top: 2px solid var(--background-modifier-border-hover); transform-origin: left center; }
-.dendrite button.dendrite-knowledge-node {
-  display: grid; justify-items: start; width: 164px; height: 62px; overflow: hidden;
-  padding: var(--d-space-2); border: 1px solid var(--d-border); border-radius: 10px; background: var(--d-bg);
-}
-.dendrite-knowledge-node strong { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
-.dendrite-knowledge-node small { color: var(--d-muted); }
-.dendrite button.dendrite-knowledge-node.status-known { border-color: var(--color-green); }
-.dendrite button.dendrite-knowledge-node.status-learning { border-color: var(--color-yellow); }
-
 .dendrite-inspector-modal { width: min(820px, 94vw); font-size: 14px; }
 .dendrite-inspector-modal h3,
 .dendrite-mode-field legend { margin: 0 0 var(--d-space-2); font-size: 15px; font-weight: 650; }
@@ -594,6 +593,8 @@
   .dendrite-flow { padding-inline: var(--d-space-3); }
   .dendrite-composer { width: calc(100% - 24px); margin-bottom: var(--d-space-2); }
   .dendrite-memory-layout { display: flex; flex-direction: column; }
+  .dendrite .dendrite-memory-agent-tab { margin-block-start: 0; }
+  .dendrite-memory-nav-title { display: none; }
   .dendrite-memory-nav { flex: 0 0 auto; flex-direction: row; padding: var(--d-space-2) var(--d-space-3); border: 0; border-bottom: 1px solid var(--d-border); }
   .dendrite button.dendrite-category { width: auto; }
   .dendrite-memory-content { flex: 1 1 auto; padding: var(--d-space-4); }

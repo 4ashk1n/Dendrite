@@ -4,6 +4,7 @@ import { contextDocumentPath, contextLimits, documentSourceId, inside, maxDocume
 import type { ContextSettings, Summary } from "./context-types.ts";
 import type { Branch, Camera, Chat, ContextDocument, ErrorCode, NodeLayout, Point, Scroll, Turn } from "./domain.ts";
 import { movedPath } from "./memory.ts";
+import type { MemorySuggestion } from "./memory.ts";
 import { estimate } from "./context.ts";
 import { ProviderError } from "./provider.ts";
 import type { Provider, Request, StreamEvent } from "./provider.ts";
@@ -331,7 +332,7 @@ export class ChatController {
   }
 
   async send(provider: Provider, model: string, retry?: Turn, branch = this.root, prepared?: Request,
-    onProjectMemory?: (text: string) => void) {
+    onProjectMemory?: (suggestion: MemorySuggestion) => void) {
     if (!this.canStart(branch)) return;
     const original = retry && branch.turns.includes(retry) && retry.assistant.status !== "complete"
       ? retry : undefined;
@@ -359,7 +360,7 @@ export class ChatController {
     this.graphVersion++;
     if (!original) branch.draft = "";
     this.notify();
-    let memory: string | undefined;
+    let memory: MemorySuggestion | undefined;
     let iterator: AsyncIterator<StreamEvent> | undefined;
     let timeout: ReturnType<typeof setTimeout> | undefined;
     let abort: (() => void) | undefined;
@@ -385,7 +386,7 @@ export class ChatController {
           break;
         }
         if (event.type === "project-memory") {
-          if (provider.id === "codex" && !request.purpose && request.autoProjectMemory && request.permission === "workspace-write") memory = event.text;
+          if (provider.id === "codex" && !request.purpose && request.autoProjectMemory && request.permission === "workspace-write") memory = event.suggestion;
           continue;
         }
         if (event.type === "usage") answer.usage = event.usage;

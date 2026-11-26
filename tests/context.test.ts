@@ -1,4 +1,4 @@
-import { projectMemoryCommand } from "../src/memory.ts";
+import { allowedMemoryTags, memoryTags, projectMemoryCommand } from "../src/memory.ts";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { test } from "node:test";
@@ -191,4 +191,28 @@ test("only explicitly addressed project memory commands are handled locally", ()
   assert.equal(projectMemoryCommand("Что хранится в памяти проекта?"), undefined);
   assert.equal(projectMemoryCommand("«Запиши в память проекта: цитата»"), undefined);
   assert.equal(projectMemoryCommand("Сохрани в память проекта"), undefined);
+});
+
+test("project tag catalogs and tagged entries survive Markdown metadata round-trips", () => {
+  const catalog = memoryTags(["  #Геометрия ", "геометрия", "C++", "[[Source]]", "x".repeat(49)]);
+  assert.deepEqual(catalog, ["Геометрия", "C++"]);
+  assert.deepEqual(allowedMemoryTags(["c++", "Unknown", "ГЕОМЕТРИЯ"], catalog), ["Геометрия", "C++"]);
+  const project = { ...newMemory("project", "Project"), tags: catalog };
+  const source = { branchId: randomUUID(), messageId: randomUUID() };
+  const entry = { ...newMemory("entry", "Triangles"), projectId: project.id, tags: ["Геометрия"], sources: [source] };
+  assert.deepEqual(readMemoryHeader(memoryHeader(project))?.tags, catalog);
+  const restored = readMemoryHeader(memoryHeader(entry));
+  assert.equal(restored?.projectId, project.id);
+  assert.deepEqual(restored?.tags, ["Геометрия"]);
+  assert.deepEqual(restored?.sources, [source]);
+  assert.equal(readMemoryHeader(memoryHeader(newMemory("entry", "Orphan"))), undefined);
+});
+
+test("provider-side memory instructions count towards the assembled context budget", () => {
+  const options = { prompt: "What is a graph?", history: [], settings: defaultContext };
+  const original = buildContext(options);
+  const enriched = buildContext({ ...options, providerContext: 'Choose from {"project_tags":["Mathematics"]}' });
+  assert.ok(enriched.tokens > original.tokens);
+  assert.match(enriched.parts[0].instruction ?? "", /Mathematics/u);
+  assert.equal(enriched.instructions, original.instructions);
 });

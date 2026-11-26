@@ -23,7 +23,7 @@ export function lineage(chat: Chat, branch: Branch): Branch[] {
 }
 
 export function forkBranch(chat: Chat, parent: Branch, messageId: string,
-  options: { start?: number; end?: number; revision?: boolean; learning?: { conceptId: string; title: string; draft: string } } = {}): Branch {
+  options: { start?: number; end?: number; revision?: boolean } = {}): Branch {
   const message = anchoredMessage(parent, messageId);
   if (!chat.branches.includes(parent) || !message || (options.revision && message.role !== "user")) {
     throw new Error("Invalid fork");
@@ -31,10 +31,9 @@ export function forkBranch(chat: Chat, parent: Branch, messageId: string,
   const anchor = makeAnchor(message, options.start, options.end);
   const title = (anchor.quote || message.content).trim().split(/\s+/u).slice(0, 7).join(" ").slice(0, 64);
   const branch: Branch = {
-    id: randomUUID(), title: options.learning?.title || title || "Dendrite", parentId: parent.id, anchor,
+    id: randomUUID(), title: title || "Dendrite", parentId: parent.id, anchor,
     forkKind: options.revision ? "revision" : "fork", turns: [], merges: [],
-    draft: options.learning?.draft ?? (options.revision ? message.content : ""), archived: false,
-    ...(options.learning ? { learning: { conceptId: options.learning.conceptId } } : {}),
+    draft: options.revision ? message.content : "", archived: false,
   };
   chat.branches.push(branch);
   return branch;
