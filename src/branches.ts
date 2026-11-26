@@ -40,15 +40,34 @@ export function forkBranch(chat: Chat, parent: Branch, messageId: string,
   return branch;
 }
 
-export function mergeSnapshot(chat: Chat, target: Branch, source: Branch, messageId: string, snapshot: string): Merge {
+export function canLinkPath(chat: Chat, target: Branch, source: Branch) {
+  const byId = new Map(chat.branches.map(branch => [branch.id, branch]));
+  const queue = [source.id];
+  const seen = new Set<string>();
+  while (queue.length) {
+    const id = queue.pop()!;
+    if (id === target.id) return false;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    const branch = byId.get(id);
+    if (!branch) continue;
+    if (branch.parentId) queue.push(branch.parentId);
+    for (const merge of branch.merges) if (merge.mode === "path") queue.push(merge.sourceBranchId);
+  }
+  return true;
+}
+
+export function mergeSnapshot(chat: Chat, target: Branch, source: Branch, messageId: string,
+  snapshot: string, mode?: "path"): Merge {
   const message = anchoredMessage(source, messageId);
   if (!chat.branches.includes(target) || !chat.branches.includes(source) || source === target || target.archived
-    || !message || !snapshot.trim() || target.merges.some(merge => merge.anchor.messageId === messageId)) {
+    || !message || !snapshot.trim() || (mode === "path" && !canLinkPath(chat, target, source))
+    || target.merges.some(merge => merge.anchor.messageId === messageId)) {
     throw new Error("Invalid or duplicate merge");
   }
   const merge: Merge = {
     id: randomUUID(), sourceBranchId: source.id, sourceTitle: source.title,
-    anchor: makeAnchor(message), snapshot: snapshot.trim(), afterTurns: target.turns.length,
+    anchor: makeAnchor(message), snapshot: snapshot.trim(), afterTurns: target.turns.length, mode,
   };
   target.merges.push(merge);
   return merge;
@@ -59,19 +78,28 @@ export type HistoryItem = {
   messages: (Request["messages"][number] & { id: string })[];
 };
 
-export function resolveHistory(chat: Chat, branch: Branch): HistoryItem[] {
-  const path = lineage(chat, branch);
-  const history: HistoryItem[] = [];
-  const merged = new Set<string>();
+type HistoryPath = { branch: Branch; anchor?: string };
+type HistoryTask = HistoryItem | HistoryPath;
+
+function historyPath(chat: Chat, target: HistoryPath, branches: Map<string, Branch>): HistoryTask[] {
+  const { branch } = target;
+  const lineagePath = lineage(chat, branch);
+  let boundary = lineagePath.length - 1;
+  while (boundary > 0 && !lineagePath[boundary].detachedParent) boundary--;
+  const path = lineagePath.slice(Math.max(0, boundary));
+  const history: HistoryTask[] = [];
   for (const [index, ancestor] of path.entries()) {
-    const cutoff = path[index + 1]?.anchor?.messageId;
+    const cutoff = path[index + 1]?.anchor?.messageId ?? (ancestor === branch ? target.anchor : undefined);
     const replacement = path[index + 1]?.forkKind === "revision";
     let mergeIndex = 0;
     for (let turnIndex = 0; turnIndex <= ancestor.turns.length; turnIndex++) {
       while (ancestor.merges[mergeIndex]?.afterTurns === turnIndex) {
         const merge = ancestor.merges[mergeIndex++];
-        if (!merged.has(merge.anchor.messageId)) {
-          merged.add(merge.anchor.messageId);
+        if (merge.detached) continue;
+        const source = branches.get(merge.sourceBranchId);
+        if (merge.mode === "path" && source) {
+          history.push({ branch: source, anchor: merge.anchor.messageId });
+        } else {
           history.push({
             id: merge.id, branchId: ancestor.id, kind: "merge",
             messages: [{
@@ -100,6 +128,39 @@ export function resolveHistory(chat: Chat, branch: Branch): HistoryItem[] {
     }
   }
   return history;
+}
+
+export function resolveHistory(chat: Chat, branch: Branch): HistoryItem[] {
+  const branches = new Map(chat.branches.map(item => [item.id, item]));
+  const tasks: HistoryTask[] = [{ branch }];
+  const visited = new Set<string>();
+  const messages = new Set<string>();
+  const snapshots = new Set<string>();
+  const result: HistoryItem[] = [];
+  while (tasks.length) {
+    const item = tasks.pop()!;
+    if ("branch" in item) {
+      const key = item.branch.id + ":" + (item.anchor ?? "");
+      if (visited.has(key)) continue;
+      visited.add(key);
+      const next = historyPath(chat, item, branches);
+      for (let index = next.length - 1; index >= 0; index--) tasks.push(next[index]);
+    } else if (item.kind === "merge") {
+      const merge = branches.get(item.branchId)?.merges.find(candidate => candidate.id === item.id);
+      if (merge && !snapshots.has(merge.anchor.messageId)) {
+        snapshots.add(merge.anchor.messageId);
+        result.push(item);
+      }
+    } else {
+      const unique = item.messages.filter(message => {
+        if (messages.has(message.id)) return false;
+        messages.add(message.id);
+        return true;
+      });
+      if (unique.length) result.push({ ...item, messages: unique });
+    }
+  }
+  return result;
 }
 
 export function resolveMessages(chat: Chat, branch: Branch): Request["messages"] {

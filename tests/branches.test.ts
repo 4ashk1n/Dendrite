@@ -9,7 +9,7 @@ import { forkBranch, lineage, mergeSnapshot, resolveMessages, visiblePages } fro
 import { ChatController } from "../src/controller.ts";
 import { makeAnchor, newChat, parseChat } from "../src/domain.ts";
 import type { Branch, Turn } from "../src/domain.ts";
-import { canvasProjection, graphProjection } from "../src/graph.ts";
+import { canvasProjection, conversationGraph, graphProjection, GraphViewport } from "../src/graph.ts";
 import { MockProvider } from "../src/provider.ts";
 import type { Request, StreamEvent } from "../src/provider.ts";
 import { ChatStore } from "../src/storage.ts";
@@ -223,4 +223,47 @@ test("backs up and migrates v1 with stable IDs, draft and interrupted generation
   assert.equal(migrated.branches[0].turns[0].assistant.status, "interrupted");
   assert.equal(migrated.branches[0].draft, "recovered draft");
   assert.deepEqual(await store.load(), migrated);
+});
+
+test("message canvas uses stable nodes, bounded viewport queries, and explicit context anchors", () => {
+  const chat = newChat();
+  const root = chat.branches[0];
+  const first = addTurn(root, "Question", "Answer");
+  const child = forkBranch(chat, root, first.assistant.id);
+  addTurn(child, "Follow up", "More");
+  for (let i = 0; i < 3000; i++) addTurn(root, "Later", "More");
+  const { nodes, edges } = conversationGraph(chat);
+  assert.equal(nodes.length, 6006);
+  assert.equal(new Set(nodes.map(node => node.id)).size, nodes.length);
+  assert.ok(edges.some(edge => edge.from === first.assistant.id && edge.to === child.id));
+  const viewport = new GraphViewport(nodes);
+  assert.deepEqual(viewport.query(0, 0, 500, 500).map(node => node.id), nodes.slice(0, 3).concat(nodes.slice(-3)).map(node => node.id));
+  assert.equal(viewport.query(-2000, -1000, -100, -50).length, 0);
+});
+
+test("context wires detach without deleting data and structural merges stop at the selected anchor", async () => {
+  const chat = newChat();
+  const controller = new ChatController(chat, { save: async () => {} });
+  const root = controller.root;
+  const origin = addTurn(root, "shared prompt", "shared answer");
+  const left = forkBranch(chat, root, origin.assistant.id);
+  const right = forkBranch(chat, root, origin.assistant.id);
+  const chosen = addTurn(left, "relevant prompt", "selected answer");
+  addTurn(left, "detour", "excluded answer");
+  const connection = controller.merge(right, left, chosen.assistant.id, chosen.assistant.content, "path");
+  assert.throws(() => controller.merge(root, right, addTurn(right, "next", "reply").assistant.id, "cycle", "path"), /Invalid/u);
+  const content = () => resolveMessages(chat, right).map(item => item.content);
+  assert.deepEqual(content(), ["shared prompt", "shared answer", "relevant prompt", "selected answer", "next", "reply"]);
+  controller.setContextLink(right, connection.id, false);
+  assert.deepEqual(content(), ["shared prompt", "shared answer", "next", "reply"]);
+  controller.setContextLink(right, "parent", false);
+  assert.deepEqual(content(), ["next", "reply"]);
+  const restored = parseChat(JSON.stringify(chat));
+  assert.equal(restored.branches[2].detachedParent, true);
+  assert.equal(restored.branches[2].merges[0].detached, true);
+  assert.equal(conversationGraph(restored).edges.filter(edge => edge.detached).length, 2);
+  controller.setContextLink(right, connection.id, true);
+  assert.ok(content().includes("selected answer"));
+  assert.equal(left.turns.length, 2);
+  await controller.dispose();
 });

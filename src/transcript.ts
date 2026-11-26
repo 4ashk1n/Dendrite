@@ -128,7 +128,7 @@ export class Transcript extends Component {
     const actions: MenuAction[] = provider.capabilities().modelSelection && models.length
       ? models.map(item => ({ icon: "cpu", label: item.label, description: t("modelChoice"),
         checked: model === item.id, disabled: providerBusy, run: () => this.plugin.selectModel(item.id) }))
-      : [{ icon: "cpu", label: provider.id === "mock" ? "Mock" : "ChatGPT", description: t(provider.id === "mock" ? "mockHint" : "auth"),
+      : [{ icon: "cpu", label: this.plugin.providerName(), description: t(provider.id === "mock" ? "mockHint" : "auth"),
         disabled: true, run: () => {} }];
     actions.push({ icon: "brain", label: t("reasoningLevel"), description: t("reasoningUnavailable"), disabled: true, run: () => {} });
     return actions;
@@ -188,7 +188,7 @@ export class Transcript extends Component {
     }
     this.tools.disabled = branch.archived;
     this.rewrite.disabled = branch.archived || !branch.draft.trim();
-    const modelName = this.plugin.provider.id === "mock" ? "Mock" : this.plugin.models.find(item => item.id === this.plugin.model)?.label ?? "ChatGPT";
+    const modelName = this.plugin.provider.id === "mock" ? "Mock" : this.plugin.models.find(item => item.id === this.plugin.model)?.label ?? this.plugin.providerName();
     const caption = this.model.querySelector(".dendrite-action-text");
     if (caption?.textContent !== modelName) {
       caption?.setText(modelName);

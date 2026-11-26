@@ -1,5 +1,5 @@
 import { setTimeout as delay } from "node:timers/promises";
-import type { ErrorCode, Usage } from "./domain.ts";
+import type { ErrorCode, ProviderId, Usage } from "./domain.ts";
 import type { QuotaSnapshot, UsagePurpose } from "./usage.ts";
 
 export type Request = {
@@ -18,7 +18,7 @@ export type StreamEvent =
   | { type: "error"; code: ErrorCode };
 
 export interface Provider {
-  id: "mock" | "chatgpt";
+  id: ProviderId;
   capabilities(): { modelSelection: boolean; effort: boolean; quota: boolean };
   getModels(signal: AbortSignal): Promise<Model[]>;
   getQuota?(signal: AbortSignal): Promise<QuotaSnapshot>;

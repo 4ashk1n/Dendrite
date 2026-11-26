@@ -90,7 +90,7 @@ export class ChatView extends ItemView {
 
   private updateProvider(busy: boolean) {
     const { provider, models, auth, connection } = this.plugin;
-    const key = JSON.stringify([provider.id, auth.account, auth.saved, !!connection, busy, models.length]);
+    const key = JSON.stringify([provider.id, auth.account, auth.saved, !!connection, busy, models.length, this.plugin.providerName()]);
     if (key === this.providerKey) return;
     this.providerKey = key;
     const bar = this.providerBar;
@@ -99,22 +99,29 @@ export class ChatView extends ItemView {
       if (!auth.account) bar.createSpan({ text: t("browse") });
       iconButton(bar, "x", t("cancelSignIn"), () => connection.abort());
     }
-    const actions: MenuAction[] = [];
+    const actions: MenuAction[] = [
+      { icon: "terminal", label: "Codex", description: t("codexHint"), checked: provider.id === "codex",
+        run: () => { void this.plugin.connectCodex(); }, disabled: busy || !!connection },
+      { icon: "plug", label: t("externalApi"), description: t("externalApiHint"), checked: provider.id === "external",
+        run: () => this.plugin.configureExternal(), disabled: busy || !!connection },
+      { icon: "flask-conical", label: "Mock", description: t("mockHint"), checked: provider.id === "mock",
+        run: () => this.plugin.useMock(), disabled: busy || !!connection },
+    ];
     if (provider.id === "chatgpt") {
       actions.push(
         { icon: "external-link", label: t("manage"), description: t("manageHint"), run: () => this.plugin.openUsageSettings() },
         { icon: "log-out", label: t("signOut"), description: t("signOutHint"), run: () => { void this.plugin.disconnect(); }, disabled: busy || !!connection },
       );
     }
-    if (!models.length && !connection) {
-      actions.push({ icon: "log-in", label: t("signIn"), description: t("signInHint"), run: () => { void this.plugin.connect(); }, disabled: busy });
+    if (provider.id !== "chatgpt" || !models.length) {
+      actions.push({ icon: "log-in", label: t("signIn"), description: t("signInHint"), run: () => { void this.plugin.connect(); }, disabled: busy || !!connection });
       if (auth.saved && !auth.account) {
         actions.push({ icon: "user-round-plus", label: t("differentAccount"), description: t("differentAccountHint"),
-          run: () => { void this.plugin.connect(true); }, disabled: busy });
+          run: () => { void this.plugin.connect(true); }, disabled: busy || !!connection });
       }
     }
     if (actions.length) menuButton(bar, provider.id === "mock" ? "flask-conical" : "user-round",
-      provider.id === "mock" ? "Mock" : auth.account ? "ChatGPT" : t("auth"), () => actions,
+      this.plugin.providerName(), () => actions,
       { text: true, cls: "dendrite-provider-chip", signal: this.menuLifetime?.signal });
     if (provider.id === "chatgpt" && auth.account && models.length) bar.createEl("small", { text: t("plan"), cls: "dendrite-plan-label" });
   }

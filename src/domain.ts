@@ -5,6 +5,9 @@ import { usagePurposes } from "./usage.ts";
 import type { TokenEstimate, UsageAttempt, UsageEvent } from "./usage.ts";
 
 export type ReplyStatus = "streaming" | "complete" | "cancelled" | "error" | "interrupted";
+export const providerIds = ["mock", "chatgpt", "codex", "external"] as const;
+export type ProviderId = typeof providerIds[number];
+export const isProviderId = (value: unknown): value is ProviderId => providerIds.some(id => id === value);
 export type ErrorCode = "provider" | "timeout" | "auth" | "consent" | "quota" | "storageWrite";
 export type Usage = { input: number; output: number; source: "mock" | "reported"; cached?: number; reasoning?: number };
 export type Turn = {
@@ -16,7 +19,7 @@ export type Turn = {
     createdAt: number;
     status: ReplyStatus;
     requestId: string;
-    provider: "mock" | "chatgpt";
+    provider: ProviderId;
     model: string;
     error?: ErrorCode;
     usage?: Usage;
@@ -27,12 +30,13 @@ export type Turn = {
 export type Message = Turn["user"] | Turn["assistant"];
 export type Anchor = { messageId: string; revision: 1; start: number; end: number; quote: string };
 export type Merge = {
-  id: string; sourceBranchId: string; sourceTitle: string; anchor: Anchor; snapshot: string; afterTurns: number;
+  id: string; sourceBranchId: string; sourceTitle: string; anchor: Anchor; snapshot: string; afterTurns: number; detached?: boolean; mode?: "path";
 };
 export type Branch = {
   id: string;
   title: string;
   parentId?: string;
+  detachedParent?: boolean;
   forkKind?: "fork" | "revision";
   anchor?: Anchor;
   turns: Turn[];
@@ -166,6 +170,7 @@ export function parseChat(raw: string): Chat {
     if (!addId(branch.id) || typeof branch.title !== "string" || !branch.title.trim()
       || typeof branch.draft !== "string" || typeof branch.archived !== "boolean"
       || !Array.isArray(branch.turns) || !Array.isArray(branch.merges)) throw new Error("Invalid branch schema");
+    if (branch.detachedParent !== undefined && typeof branch.detachedParent !== "boolean") throw new Error("Invalid parent link");
     if ((branch.context !== undefined && !validContext(branch.context))
       || (branch.summary !== undefined && !validSummary(branch.summary))
       || (branch.learning !== undefined && !isId(record(branch.learning).conceptId))) throw new Error("Invalid branch context");
@@ -176,7 +181,7 @@ export function parseChat(raw: string): Chat {
       if (!message(prompt, "user") || !message(reply, "assistant") || !addId(reply.requestId)
         || (prompt.revisionOf !== undefined && (typeof prompt.revisionOf !== "string" || !uuid.test(prompt.revisionOf)))
         || typeof reply.status !== "string" || !statuses.has(reply.status)
-        || (reply.provider !== "mock" && reply.provider !== "chatgpt")
+        || !isProviderId(reply.provider)
         || typeof reply.model !== "string" || !reply.model
         || (reply.error !== undefined && (typeof reply.error !== "string" || !errors.has(reply.error)))
         || (reply.usage !== undefined && !validUsage(reply.usage))
@@ -195,7 +200,7 @@ export function parseChat(raw: string): Chat {
       const data = record(entry);
       if (!addId(data.requestId) || typeof data.branchId !== "string" || !byId.has(data.branchId)
         || !count(data.timestamp) || data.timestamp > 8.64e15 || typeof data.model !== "string" || !data.model
-        || (data.provider !== "chatgpt" && data.provider !== "mock")
+        || !isProviderId(data.provider)
         || !usagePurposes.some(purpose => purpose !== "chat" && purpose === data.purpose)
         || typeof data.status !== "string" || !statuses.has(data.status)
         || (data.usage !== undefined && !validUsage(data.usage))
@@ -233,6 +238,8 @@ export function parseChat(raw: string): Chat {
       const merge = record(candidate);
       const from = typeof merge.sourceBranchId === "string" ? byId.get(merge.sourceBranchId) : undefined;
       if (!addId(merge.id) || !from || from === branch || typeof merge.sourceTitle !== "string"
+        || (merge.mode !== undefined && merge.mode !== "path")
+        || (merge.detached !== undefined && typeof merge.detached !== "boolean")
         || typeof merge.snapshot !== "string" || !merge.snapshot.trim()
         || !count(merge.afterTurns) || merge.afterTurns < checkpoint || merge.afterTurns > branch.turns.length) {
         throw new Error("Invalid merge");

@@ -50,6 +50,13 @@ export class ChatStore {
     return path;
   }
 
+  async agentDirectory(): Promise<string> {
+    const nested = new ChatStore(this.vault, [...this.parts, "Agent"].join("/"));
+    const path = await nested.directory(true);
+    if (!path) throw new Error("Missing agent directory");
+    return path;
+  }
+
   async load(): Promise<Chat> {
     await this.pending;
     const dir = await this.directory(false);

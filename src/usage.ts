@@ -8,7 +8,7 @@ export type TokenEstimate = { input: number; output?: number };
 export type UsageAttempt = { dispatched: boolean; estimate?: TokenEstimate };
 export type UsageEvent = {
   requestId: string; branchId: string; timestamp: number; model: string;
-  provider: "mock" | "chatgpt"; purpose: UsagePurpose; status: ReplyStatus;
+  provider: import("./domain.ts").ProviderId; purpose: UsagePurpose; status: ReplyStatus;
   usage?: Usage; estimate?: TokenEstimate;
 };
 export const measurements = ["reported", "estimated", "mock", "missing"] as const;

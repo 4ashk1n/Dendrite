@@ -1,7 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { shell } from "electron";
-import { FileSystemAdapter, Notice, Plugin, PluginSettingTab, Setting } from "obsidian";
-import type { App, Modal, Vault, WorkspaceLeaf } from "obsidian";
+import { FileSystemAdapter, Modal, Notice, Plugin, PluginSettingTab, Setting } from "obsidian";
+import type { App, Vault, WorkspaceLeaf } from "obsidian";
+import { CodexProvider, ExternalProvider, externalConnection } from "./additional-providers.ts";
+import type { ExternalConnection } from "./additional-providers.ts";
 import { ChatController } from "./controller.ts";
 import { anchoredMessage, isId, makeAnchor, record } from "./domain.ts";
 import type { Anchor, Branch, Turn } from "./domain.ts";
@@ -42,6 +44,14 @@ export default class Dendrite extends Plugin {
   storageFailed = false;
   readonly mock = new MockProvider();
   readonly live: ChatGptProvider = new ChatGptProvider(signal => this.auth.accessToken(signal));
+  readonly codex = new CodexProvider(async () => {
+    if (!this.store) throw new ProviderError("storageWrite");
+    return this.store.agentDirectory();
+  });
+  codexPath = "";
+  external?: ExternalProvider;
+  externalConfig?: ExternalConnection;
+  private using?: Provider;
   readonly quota = new QuotaMonitor(() => this.notify());
   auth!: ChatGptAuth;
   models: Model[] = [];
@@ -60,20 +70,24 @@ export default class Dendrite extends Plugin {
   private readonly usageHosts = new Map<WorkspaceLeaf, HTMLElement>();
   private usage?: { host: HTMLElement; component: UsageBar };
 
-  get provider(): Provider { return this.liveSelected ? this.live : this.mock; }
+  get provider(): Provider { return this.using ?? (this.liveSelected ? this.live : this.mock); }
   get canSend() { return !this.unloaded && !this.connection && !this.auxiliary
-    && (!this.liveSelected || (!!this.auth.account && this.models.length > 0)); }
+    && (this.provider.id === "mock" || this.models.length > 0); }
   get providerBusy() { return !!this.controller?.busy || !!this.auxiliary || this.preparing.size > 0; }
   canSendBranch(branch: Branch) { return this.canSend && !this.preparing.has(branch.id) && !!this.controller?.canStart(branch); }
 
   async onload() {
     await (this.app.vault as ReloadingVault)[shutdown];
     if (this.unloaded) return;
-    const { folder, concurrency } = record(await this.loadData());
+    const { folder, concurrency, codexPath, endpoint, externalModel } = record(await this.loadData());
     if (this.unloaded) return;
     if (typeof folder === "string") this.folder = folder;
     if (typeof concurrency === "number" && Number.isInteger(concurrency) && concurrency >= 1 && concurrency <= 8) {
       this.concurrency = concurrency;
+    }
+    if (typeof codexPath === "string") this.codexPath = codexPath;
+    if (typeof endpoint === "string" && typeof externalModel === "string") {
+      try { this.externalConfig = externalConnection(endpoint, externalModel); } catch { /* Invalid saved endpoint. */ }
     }
     this.auth = new ChatGptAuth({
       get: key => this.app.loadLocalStorage("dendrite-" + key),
@@ -84,7 +98,7 @@ export default class Dendrite extends Plugin {
     this.registerView(memoryViewType, leaf => new MemoryView(leaf, this));
     this.registerEvent(this.app.workspace.on("active-leaf-change", () => this.syncUsage()));
     this.addCommand({ id: "open-chat", name: t("name"), callback: () => { void this.openChat(); } });
-    this.addRibbonIcon("message-square", t("name"), () => { void this.openChat(); });
+    this.addRibbonIcon("git-fork", t("name"), () => { void this.openGraph(); });
     this.addCommand({ id: "open-graph", name: t("graph"), callback: () => { void this.openGraph(); } });
     this.addCommand({ id: "open-memory", name: t("memory"), callback: () => { void this.openMemory(); } });
     this.registerObsidianProtocolHandler("dendrite", params => {
@@ -116,6 +130,7 @@ export default class Dendrite extends Plugin {
       this.storageFailed = true;
     }
     this.notify();
+    if (this.controller && this.app.loadLocalStorage("dendrite-provider") !== "mock") void this.connectCodex(false);
   }
 
   onunload() {
@@ -128,6 +143,8 @@ export default class Dendrite extends Plugin {
     this.auth?.dispose();
     this.live.dispose();
     this.mock.dispose();
+    this.codex.dispose();
+    this.external?.dispose();
     this.quota.dispose();
     this.usageHosts.clear();
     const vault = this.app.vault as ReloadingVault;
@@ -232,11 +249,65 @@ export default class Dendrite extends Plugin {
     if (!this.controller || !this.store) return;
     try {
       const path = await this.store.exportCanvas(canvasProjection(this.controller.chat,
-        { branch: t("branch"), merge: t("mergeEdge"), revision: t("revisionEdge") }));
+        { branch: t("branch"), merge: t("mergeEdge"), revision: t("revisionEdge") }, { user: t("you"), assistant: t("assistant") }));
       new Notice(t("canvasSaved") + " · " + path);
     } catch {
       new Notice(t("storageWrite"));
     }
+  }
+
+  providerName() {
+    return { mock: "Mock", codex: "Codex", chatgpt: "ChatGPT", external: this.externalConfig?.model ?? "API" }[this.provider.id];
+  }
+
+  private async choose(provider: Provider, remember = true) {
+    const models = provider === this.mock ? [] : await provider.getModels(new AbortController().signal);
+    if (this.unloaded) return;
+    this.using = provider;
+    this.liveSelected = provider === this.live;
+    this.models = models;
+    this.model = models[0]?.id ?? "";
+    if (remember) this.app.saveLocalStorage("dendrite-provider", provider.id);
+    this.refreshQuota();
+    this.notify();
+  }
+
+  useMock() {
+    if (!this.providerBusy && !this.connection) void this.choose(this.mock);
+  }
+
+  async connectCodex(interactive = true) {
+    if (this.unloaded || this.connection || this.providerBusy) return;
+    const operation = new AbortController();
+    this.connection = operation;
+    this.notify();
+    try {
+      const connected = await this.codex.connect(this.codexPath, operation.signal, interactive);
+      operation.signal.throwIfAborted();
+      if (connected) await this.choose(this.codex);
+      else if (interactive && !operation.signal.aborted) new Notice(t("codexUnavailable"));
+    } catch {
+      if (interactive && !operation.signal.aborted) new Notice(t("codexUnavailable"));
+    } finally {
+      this.connection = undefined;
+      this.notify();
+    }
+  }
+
+  configureExternal() {
+    if (!this.providerBusy && !this.connection) this.showModal(new ExternalDialog(this.app, this));
+  }
+
+  async connectExternal(endpoint: string, model: string, key: string) {
+    if (this.unloaded || this.providerBusy || this.connection) return false;
+    const config = externalConnection(endpoint, model);
+    await this.persistSettings(this.folder, this.concurrency, config);
+    if (this.unloaded) return false;
+    this.external?.dispose();
+    this.external = new ExternalProvider(config, key.trim());
+    this.externalConfig = config;
+    await this.choose(this.external, false);
+    return true;
   }
 
   async connect(different = false) {
@@ -246,6 +317,7 @@ export default class Dendrite extends Plugin {
     this.notify();
     try {
       await this.auth.signIn(operation.signal, different);
+      this.using = this.live;
       this.liveSelected = true;
       const signal = AbortSignal.any([operation.signal, AbortSignal.timeout(20_000)]);
       this.models = await this.live.getModels(signal);
@@ -264,6 +336,8 @@ export default class Dendrite extends Plugin {
     this.connection = operation;
     this.models = [];
     this.liveSelected = false;
+    this.using = this.mock;
+    this.app.saveLocalStorage("dendrite-provider", "mock");
     this.notify();
     try {
       await this.auth.signOut(operation.signal);
@@ -290,7 +364,7 @@ export default class Dendrite extends Plugin {
   async preview(branch: Branch, retry?: Turn): Promise<ContextPreview> {
     const { revision, history, prompt, settings, projectId, provider, model } = this.contextState(branch, retry);
     const summary = branch.summary;
-    const quote = branch.forkKind === "fork" ? branch.anchor : undefined;
+    const quote = branch.forkKind === "fork" && !branch.detachedParent ? branch.anchor : undefined;
     const sources = await this.memory?.contextSources(prompt || quote?.quote || "", settings, projectId);
     const plan = buildContext({ prompt, history, settings, summary, quote, sources });
     return { branchId: branch.id, revision, provider, plan, request: {
@@ -396,7 +470,12 @@ export default class Dendrite extends Plugin {
     }
   }
 
-  async saveSettings(folder: string, concurrency: number) {
+  private persistSettings(folder = this.folder, concurrency = this.concurrency, external = this.externalConfig) {
+    return this.saveData({ folder, concurrency, codexPath: this.codexPath,
+      endpoint: external?.endpoint, externalModel: external?.model });
+  }
+
+  async saveSettings(folder: string, concurrency: number, codexPath: string) {
     try {
       folderParts(folder);
     } catch {
@@ -404,7 +483,8 @@ export default class Dendrite extends Plugin {
       return;
     }
     try {
-      await this.saveData({ folder: folder.trim(), concurrency });
+      this.codexPath = codexPath.trim();
+      await this.persistSettings(folder.trim(), concurrency);
       this.folder = folder.trim();
       this.concurrency = concurrency;
       new Notice(t("settingsSaved"));
@@ -421,6 +501,7 @@ class HistorySettings extends PluginSettingTab {
     this.containerEl.empty();
     let folder = this.plugin.folder;
     let concurrency = this.plugin.concurrency;
+    let codexPath = this.plugin.codexPath;
     new Setting(this.containerEl)
       .setName(t("folder"))
       .setDesc(t("folderHint"))
@@ -430,7 +511,35 @@ class HistorySettings extends PluginSettingTab {
         for (let count = 1; count <= 8; count++) dropdown.addOption(String(count), String(count));
         dropdown.setValue(String(concurrency)).onChange(value => { concurrency = Number(value); });
       });
+    new Setting(this.containerEl).setName(t("codexPath")).setDesc(t("codexPathHint"))
+      .addText(input => input.setValue(codexPath).onChange(value => { codexPath = value; }));
     new Setting(this.containerEl).addButton(button => button.setButtonText(t("saveSettings"))
-      .onClick(() => { void this.plugin.saveSettings(folder, concurrency); }));
+      .onClick(() => { void this.plugin.saveSettings(folder, concurrency, codexPath); }));
+  }
+}
+
+class ExternalDialog extends Modal {
+  constructor(app: App, private readonly plugin: Dendrite) { super(app); }
+
+  onOpen() {
+    this.setTitle(t("externalApi"));
+    const form = this.contentEl.createEl("form", { cls: "dendrite-dialog" });
+    const endpoint = form.createEl("label", { text: t("externalEndpoint") }).createEl("input", {
+      attr: { type: "url", required: "true", placeholder: "http://localhost:11434/v1/chat/completions" },
+    });
+    endpoint.value = this.plugin.externalConfig?.endpoint ?? "";
+    const model = form.createEl("label", { text: t("externalModel") }).createEl("input", { attr: { required: "true" } });
+    model.value = this.plugin.externalConfig?.model ?? "";
+    const key = form.createEl("label", { text: t("externalKey") }).createEl("input", { attr: { type: "password", autocomplete: "off" } });
+    form.createEl("small", { text: t("externalApiHint") });
+    const status = form.createEl("span", { attr: { role: "status" } });
+    const submit = form.createEl("button", { text: t("externalApi"), attr: { type: "submit" } });
+    form.addEventListener("submit", event => {
+      event.preventDefault();
+      submit.disabled = true;
+      void this.plugin.connectExternal(endpoint.value, model.value, key.value).then(connected => {
+        if (connected) this.close();
+      }).catch(() => status.setText(t("externalInvalid"))).finally(() => { submit.disabled = false; });
+    });
   }
 }

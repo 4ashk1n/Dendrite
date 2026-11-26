@@ -1,4 +1,5 @@
-import { request } from "node:https";
+import { request as http } from "node:http";
+import { request as https } from "node:https";
 
 export type Http = (url: string, init: {
   signal: AbortSignal;
@@ -7,6 +8,7 @@ export type Http = (url: string, init: {
 }) => Promise<Response>;
 
 export const openAiHttp: Http = (url, { signal, headers, body }) => new Promise((resolve, reject) => {
+  const request = new URL(url).protocol === "https:" ? https : http;
   const req = request(url, { method: body === undefined ? "GET" : "POST", headers, signal }, response => {
     const status = response.statusCode ?? 502;
     if (status === 204 || status === 205 || status === 304) {

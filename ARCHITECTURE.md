@@ -18,3 +18,13 @@ ItemView and local state/store subscriptions; only active two ChatView instances
 
 ## A6. Security boundaries
 Read scoped paths only, normalize and validate path traversal/symlinks where applicable. Agent permissions delegated to real sandbox; don't claim Obsidian plugin itself is sandboxed. Explicit approval for write actions and external providers. Safe secret storage or official CLI login. Logging redacts headers, tokens, prompt content by default. Network destinations documented. Markdown rendering through host with unsafe content disabled/sanitized. Automated tests do not contact external network.
+
+## A7. ThoughtDAG reference and Dendrite canvas
+
+The local ThoughtDAG archive separates structural upstream context from dashed references. Its context compiler partitions incoming routes into materials, explicit references and the conversation path. The context guide explains that deleting a wire leaves the source node available. ThoughtDAG's conversation card groups the question and answer. Dendrite projects the chat, question and answer to separate stable nodes, with a focus action into the existing transcript.
+
+The canonical history remains schema 2. Optional fields carry link attachment and full-path mode. Full paths resolve to the exact source anchor, reject new cycles and deduplicate shared messages. A reference uses an explicitly selected snapshot. Detached ancestry and reference edges keep provenance without entering the next request. The context planner applies mode-specific inclusion and the request budget.
+
+Canvas 2D draws edges adjacent to visible nodes and low-zoom primitives on one viewport-sized surface capped at 1.5× CSS pixels. A sorted lane index narrows the viewport search. The DOM overlay contains at most 72 cards. Camera and resize events share a frame callback. Streaming chunks reuse the projection until a structural update or the finished answer.
+
+Codex runs a fresh ephemeral CLI turn with the assembled context. The runtime manages saved authentication and applies its workspace-write sandbox to the Agent folder under the configured storage root. Auxiliary calls use read-only mode. The API integration accepts streaming Chat Completions-compatible services via HTTPS or loopback HTTP. API keys supplied in the dialog live in memory.

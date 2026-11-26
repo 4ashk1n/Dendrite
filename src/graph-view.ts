@@ -1,9 +1,10 @@
 import { ItemView } from "obsidian";
 import type { WorkspaceLeaf } from "obsidian";
-import { actionButton, TextDialog } from "./branch-dialogs.ts";
+import { actionButton, MergeDialog, TextDialog } from "./branch-dialogs.ts";
+import { makeAnchor } from "./domain.ts";
 import type { Camera, Point } from "./domain.ts";
-import { graphProjection } from "./graph.ts";
-import type { GraphEdge, GraphNode } from "./graph.ts";
+import { conversationGraph, GraphViewport } from "./graph.ts";
+import type { ConversationEdge, ConversationNode } from "./graph.ts";
 import { t } from "./i18n.ts";
 import type Dendrite from "./main.ts";
 import { iconButton, labelAction, menuButton, showActions, workspaceHeader } from "./ui.ts";
@@ -15,6 +16,12 @@ type Drag = { id?: string; pointer: number; start: Point; origin: Point; point: 
 export class GraphView extends ItemView {
   private stage!: HTMLElement;
   private scene!: HTMLElement;
+  private ink!: HTMLCanvasElement;
+  private frame?: number;
+  private nodes = new Map<string, ConversationNode>();
+  private index?: GraphViewport;
+  private links = new Map<string, ConversationEdge[]>();
+  private visible: ConversationNode[] = [];
   private zoomLabel!: HTMLElement;
   private nodeTools!: HTMLButtonElement;
   private unsubscribe?: () => void;
@@ -25,9 +32,8 @@ export class GraphView extends ItemView {
   private camera?: Camera;
   private drag?: Drag;
   private ignoreClick = 0;
-  private projection?: ReturnType<typeof graphProjection>;
+  private projection?: ReturnType<typeof conversationGraph>;
   private readonly nodeEls = new Map<string, HTMLButtonElement>();
-  private readonly edgeEls = new Map<string, HTMLElement>();
   private detachUsage?: () => void;
 
   constructor(leaf: WorkspaceLeaf, private readonly plugin: Dendrite) { super(leaf); }
@@ -47,6 +53,7 @@ export class GraphView extends ItemView {
     this.stage = shell.createDiv("dendrite-graph-stage");
     this.stage.setAttribute("aria-label", t("graphViewport"));
     this.stage.tabIndex = 0;
+    this.ink = this.stage.createEl("canvas", { cls: "dendrite-graph-ink", attr: { "aria-hidden": "true" } });
     this.scene = this.stage.createDiv("dendrite-graph-scene");
     const zoom = shell.createDiv("dendrite-graph-floating dendrite-graph-zoom");
     iconButton(zoom, "minus", t("graphZoomOut"), () => this.zoom(0.8, this.center()));
@@ -94,7 +101,26 @@ export class GraphView extends ItemView {
         this.setCamera({ ...this.camera, x: this.camera.x + x, y: this.camera.y + y });
       }
     }, { signal });
-    this.observer = new ResizeObserver(() => { if (!this.camera) this.fit(); });
+    this.observer = new ResizeObserver(() => { if (!this.camera) this.fit(); else this.schedulePaint(); });
+    this.registerEvent(this.app.workspace.on("css-change", () => this.schedulePaint()));
+    this.stage.addEventListener("click", event => {
+      if (event.target !== this.ink || Date.now() < this.ignoreClick) return;
+      const node = this.hit(event);
+      if (node) this.select(node.id);
+    }, { signal });
+    this.stage.addEventListener("dblclick", event => {
+      if (event.target !== this.ink) return;
+      const node = this.hit(event);
+      if (node) this.navigate(node.id);
+    }, { signal });
+    this.stage.addEventListener("contextmenu", event => {
+      if (event.target !== this.ink) return;
+      const node = this.hit(event);
+      if (!node) return;
+      event.preventDefault();
+      this.select(node.id);
+      showActions(this.nodeTools, this.nodeActions(), signal, event);
+    }, { signal });
     this.observer.observe(this.stage);
     this.unsubscribe = this.plugin.subscribe(() => this.update());
     this.update();
@@ -106,7 +132,14 @@ export class GraphView extends ItemView {
     this.listeners?.abort();
     this.observer?.disconnect();
     this.nodeEls.clear();
-    this.edgeEls.clear();
+    if (this.frame !== undefined) this.stage.doc.defaultView?.cancelAnimationFrame(this.frame);
+    this.nodes.clear();
+    this.links.clear();
+    this.visible = [];
+    this.frame = undefined;
+    this.projection = undefined;
+    this.index = undefined;
+    this.ink.width = this.ink.height = 0;
     this.drag = undefined;
     const controller = this.plugin.controller;
     if (controller && !controller.isDisposed) await controller.flush();
@@ -119,143 +152,238 @@ export class GraphView extends ItemView {
       return;
     }
     if (!this.selectedId) this.selectedId = controller.selected.id;
-    if (this.version === controller.graphVersion) {
-      this.updateNodeDetails();
-      return;
-    }
+    if (this.version === controller.graphVersion) return;
     this.version = controller.graphVersion;
-    const focus = this.scene.contains(this.scene.doc.activeElement)
-      ? (this.scene.doc.activeElement as HTMLElement).dataset.graphBranch : undefined;
-    this.projection = graphProjection(controller.chat);
+    this.projection = conversationGraph(controller.chat);
+    this.index = new GraphViewport(this.projection.nodes);
+    this.nodes = new Map(this.projection.nodes.map(node => [node.id, node]));
+    this.links.clear();
+    for (const edge of this.projection.edges) {
+      for (const id of [edge.from, edge.to]) {
+        const links = this.links.get(id);
+        if (links) links.push(edge);
+        else this.links.set(id, [edge]);
+      }
+    }
     this.scene.empty();
     this.nodeEls.clear();
-    this.edgeEls.clear();
-    for (const group of this.projection.groups) {
-      const el = this.scene.createDiv({ cls: "dendrite-graph-group", text: group.label });
-      this.place(el, group);
-      el.style.width = group.width + "px";
-      el.style.height = group.height + "px";
-    }
-    for (const edge of this.projection.edges) {
-      this.edgeEls.set(edge.id, this.scene.createDiv({ cls: "dendrite-edge edge-" + edge.kind }));
-    }
-    for (const node of this.projection.nodes) {
-      const { branch } = node;
-      const el = actionButton(this.scene, "", () => {
-        if (Date.now() < this.ignoreClick) return;
-        this.select(branch.id);
-      });
-      el.className = "dendrite-graph-node";
-      el.dataset.graphBranch = branch.id;
-      el.style.width = node.width + "px";
-      el.style.height = node.height + "px";
-      el.createEl("strong", { text: branch.title });
-      const metadata = el.createDiv("dendrite-node-meta");
-      metadata.createEl("small", { cls: "dendrite-node-state" });
-      metadata.createEl("small", { cls: "dendrite-node-count" });
-      el.addEventListener("dblclick", () => this.navigate(branch.id));
-      const openMenu = (at?: MouseEvent) => {
-        this.select(branch.id);
-        showActions(el, this.nodeActions(), this.listeners?.signal, at);
-      };
-      el.addEventListener("contextmenu", event => { event.preventDefault(); openMenu(event); });
-      el.addEventListener("keydown", event => {
-        if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) {
-          event.preventDefault();
-          openMenu();
-          return;
-        }
-        if (event.key !== "Enter") return;
-        event.preventDefault();
-        this.navigate(branch.id);
-      });
-      this.nodeEls.set(branch.id, el);
-    }
-    this.updateNodeDetails();
-    this.select(this.selectedId);
-    this.paintPositions();
     if (!this.camera) this.fit();
-    else this.paintCamera();
-    if (focus) this.nodeEls.get(focus)?.focus({ preventScroll: true });
+    this.schedulePaint();
   }
 
   private select(id: string) {
     this.selectedId = id;
-    for (const [key, node] of this.nodeEls) node.setAttribute("aria-pressed", String(id === key));
-    this.nodeTools.disabled = !this.nodeEls.has(id);
+    this.nodeTools.disabled = !this.nodes.has(id);
+    this.schedulePaint();
   }
 
-  private updateNodeDetails() {
-    const controller = this.plugin.controller;
-    for (const { branch } of this.projection?.nodes ?? []) {
-      const node = this.nodeEls.get(branch.id)!;
-      const status = t(branch.archived ? "archived" : controller?.isBusy(branch) ? "streaming"
-        : branch === controller?.selected ? "graphActive" : "graphAvailable");
-      const count = branch.turns.length * 2;
-      const label = branch.title + " · " + status + " · " + t("messagesCount") + " " + count;
-      if (node.getAttribute("aria-label") === label) continue;
-      labelAction(node, label);
-      node.querySelector(".dendrite-node-state")?.setText(status);
-      node.querySelector(".dendrite-node-count")?.setText(String(count));
-      node.classList.toggle("is-current", branch === controller?.selected);
-    }
+  private makeCard(node: ConversationNode) {
+    const { branch, id, message } = node;
+    const title = message ? t(message.role === "user" ? "you" : "assistant") : branch.title;
+    const body = message ? message.content.slice(0, 160).replace(/\s+/gu, " ") : node.group;
+    const el = actionButton(this.scene, "", () => {
+      if (Date.now() >= this.ignoreClick) this.select(id);
+    });
+    el.className = "dendrite-graph-node is-" + (message?.role ?? "chat");
+    el.dataset.graphBranch = id;
+    el.style.width = node.width + "px";
+    el.style.height = node.height + "px";
+    el.createEl("strong", { text: title });
+    el.createEl("small", { cls: "dendrite-graph-preview", text: body || "" });
+    labelAction(el, body ? title + " · " + body : title);
+    el.addEventListener("dblclick", () => this.navigate(id));
+    const openMenu = (at?: MouseEvent) => {
+      this.select(id);
+      showActions(el, this.nodeActions(), this.listeners?.signal, at);
+    };
+    el.addEventListener("contextmenu", event => { event.preventDefault(); openMenu(event); });
+    el.addEventListener("keydown", event => {
+      if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) {
+        event.preventDefault();
+        openMenu();
+      } else if (event.key === "Enter") {
+        event.preventDefault();
+        this.navigate(id);
+      }
+    });
+    this.nodeEls.set(id, el);
+    return el;
   }
 
   private nodeActions(): MenuAction[] {
-    return [
+    const node = this.selectedId && this.nodes.get(this.selectedId);
+    const controller = this.plugin.controller;
+    if (!node || !controller) return [];
+    const { branch, message } = node;
+    const actions: MenuAction[] = [
       { icon: "arrow-up-right", label: t("graphOpen"), description: t("graphOpenHint"), run: () => this.navigate() },
-      { icon: "group", label: t("graphGroup"), description: t("graphGroupHint"), run: () => this.editGroup() },
     ];
+    if (message && message.content.trim() && !(message.role === "assistant" && message.status === "streaming")) {
+      actions.push({ icon: "git-merge", label: t("mergeInto"), description: t("mergeMode"),
+        run: () => this.plugin.showModal(new MergeDialog(this.app, controller, branch, message, message.content)) });
+    }
+    if (message && !(message.role === "assistant" && message.status === "streaming")) {
+      actions.push({ icon: "git-fork", label: t("fork"), description: t("graphForkHint"),
+        disabled: branch.archived, run: () => { void this.plugin.openChat(controller.fork(branch, message.id)); } });
+    }
+    if (!message) {
+      actions.push({ icon: "group", label: t("graphGroup"), description: t("graphGroupHint"), run: () => this.editGroup(node) });
+      for (const edge of this.links.get(node.id) ?? []) {
+        if (edge.to !== node.id || edge.kind === "message") continue;
+        const source = this.nodes.get(edge.from);
+        actions.push({
+          icon: edge.detached ? "link" : "unlink",
+          label: t(edge.detached ? "attachContext" : "detachContext") + " · " + (source?.branch.title ?? ""),
+          description: t(edge.path ? "mergeContextPath" : edge.kind === "merge" ? "mergeSnapshot" : "branch"),
+          disabled: branch.archived,
+          run: () => controller.setContextLink(branch, edge.kind === "merge" ? edge.id : "parent", !!edge.detached),
+        });
+      }
+    }
+    return actions;
   }
 
   private navigate(id = this.selectedId) {
-    const branch = id && this.plugin.controller?.branch(id);
-    if (branch) void this.plugin.openChat(branch);
+    const node = id && this.nodes.get(id);
+    if (!node) return;
+    const { branch, message } = node;
+    const anchor = message && !(message.role === "assistant" && message.status === "streaming") ? makeAnchor(message) : undefined;
+    void this.plugin.openChat(branch, anchor);
   }
 
-  private editGroup() {
-    const controller = this.plugin.controller;
-    const node = this.projection?.nodes.find(item => item.branch.id === this.selectedId);
-    if (!node || !controller) return;
+  private editGroup(node: ConversationNode) {
     this.plugin.showModal(new TextDialog(this.app, t("graphGroup"), node.group ?? "", value => {
-      const current = this.projection?.nodes.find(item => item.branch === node.branch) ?? node;
-      controller.setNode(current.branch, { x: current.x, y: current.y, group: value.trim() || undefined });
+      const current = this.nodes.get(node.id) ?? node;
+      this.plugin.controller?.setNode(current.branch, { x: current.x, y: current.y, group: value.trim() || undefined });
     }));
   }
 
-  private place(el: HTMLElement, point: Point) {
-    el.style.left = point.x + "px";
-    el.style.top = point.y + "px";
+  private hit(event: MouseEvent) {
+    if (!this.camera) return;
+    const rect = this.stage.getBoundingClientRect();
+    const pointer = { x: event.clientX - rect.left, y: event.clientY - rect.top };
+    const { scale, x, y } = this.camera;
+    return this.visible.find(node => Math.hypot(pointer.x - (x + (node.x + node.width / 2) * scale),
+      pointer.y - (y + (node.y + node.height / 2) * scale)) <= 9);
   }
 
-  private paintPositions() {
-    if (!this.projection) return;
-    const nodes = new Map<string, GraphNode>();
-    for (const node of this.projection.nodes) {
-      const drawn = this.drag?.id === node.branch.id && this.drag.moved ? { ...node, ...this.drag.point } : node;
-      nodes.set(node.branch.id, drawn);
-      this.place(this.nodeEls.get(node.branch.id)!, drawn);
-    }
-    for (const edge of this.projection.edges) {
-      this.paintEdge(edge, nodes.get(edge.from)!, nodes.get(edge.to)!);
-    }
+  private schedulePaint() {
+    const win = this.stage.doc.defaultView;
+    if (this.frame !== undefined || !win || !this.camera) return;
+    this.frame = win.requestAnimationFrame(() => {
+      this.frame = undefined;
+      this.paint();
+    });
   }
 
-  private paintEdge(edge: GraphEdge, from: GraphNode, to: GraphNode) {
-    const el = this.edgeEls.get(edge.id)!;
-    const dx = to.x - from.x;
-    const dy = to.y - from.y;
-    const distance = Math.hypot(dx, dy);
-    const size = Math.min(from.width / 2 / Math.abs(dx), from.height / 2 / Math.abs(dy));
-    const shift = edge.kind === "merge" ? 7 : 0;
-    const perpendicularX = distance ? -dy / distance * shift : 0;
-    const perpendicularY = distance ? dx / distance * shift : 0;
-    el.hidden = !distance || size * 2 >= 1;
-    if (el.hidden) return;
-    this.place(el, { x: from.x + from.width / 2 + dx * size + perpendicularX,
-      y: from.y + from.height / 2 + dy * size + perpendicularY });
-    el.style.width = (distance * (1 - 2 * size)) + "px";
-    el.style.transform = "rotate(" + Math.atan2(dy, dx) + "rad)";
+  private paint() {
+    const camera = this.camera;
+    if (!camera || !this.projection) return;
+    this.paintCamera();
+    const { x, y, scale } = camera;
+    const width = this.stage.clientWidth, height = this.stage.clientHeight;
+    const margin = 64;
+    const cardLimit = 72;
+    this.visible = this.index?.query((-margin - x) / scale, (-margin - y) / scale,
+      (width + margin - x) / scale, (height + margin - y) / scale) ?? [];
+    const drag = this.drag;
+    const dragged = drag?.id && this.nodes.get(drag.id);
+    if (drag?.moved && dragged) {
+      const index = this.visible.indexOf(dragged);
+      if (index >= 0) this.visible.splice(index, 1);
+      this.visible.push({ ...dragged, ...drag.point });
+    }
+    const detailed = scale >= 0.45 ? new Set(this.visible.slice(0, cardLimit).map(node => node.id)) : new Set<string>();
+    for (const [id, el] of this.nodeEls) {
+      if (!detailed.has(id)) {
+        if (el === this.stage.doc.activeElement) this.stage.focus({ preventScroll: true });
+        el.remove();
+        this.nodeEls.delete(id);
+      }
+    }
+    const visible = new Map(this.visible.map(node => [node.id, node]));
+    for (const id of detailed) {
+      const node = visible.get(id)!;
+      const el = this.nodeEls.get(id) ?? this.makeCard(node);
+      el.style.left = node.x + "px";
+      el.style.top = node.y + "px";
+      el.setAttribute("aria-pressed", String(node.id === this.selectedId));
+    }
+    this.nodeTools.disabled = !this.selectedId || !this.nodes.has(this.selectedId);
+    this.paintInk(width, height, visible, detailed);
+  }
+
+  private paintInk(width: number, height: number, visible: Map<string, ConversationNode>, detailed: Set<string>) {
+    const context = this.ink.getContext("2d");
+    if (!context || !width || !height || !this.camera) return;
+    const ratio = Math.min(1.5, this.stage.doc.defaultView?.devicePixelRatio ?? 1);
+    const pixels = [Math.ceil(width * ratio), Math.ceil(height * ratio)];
+    if (this.ink.width !== pixels[0]) this.ink.width = pixels[0];
+    if (this.ink.height !== pixels[1]) this.ink.height = pixels[1];
+    context.setTransform(ratio, 0, 0, ratio, 0, 0);
+    context.clearRect(0, 0, width, height);
+    const { x, y, scale } = this.camera;
+    const style = this.stage.doc.defaultView!.getComputedStyle(this.stage);
+    const themed = (color: string, fallback: string) => style.getPropertyValue(color).trim() || fallback;
+    const muted = themed("--text-muted", "#777");
+    const colors = { branch: themed("--color-cyan", "#0395a5"), revision: themed("--color-purple", "#8658c8"),
+      merge: themed("--color-orange", "#cc7620"), message: muted };
+    const point = (node: ConversationNode, side = 0) => ({ x: x + (node.x + node.width * (0.5 + side / 2)) * scale,
+      y: y + (node.y + node.height / 2) * scale });
+    if (scale >= 0.45) {
+      context.strokeStyle = themed("--background-modifier-border", "#555");
+      context.fillStyle = muted;
+      context.font = "12px sans-serif";
+      for (const group of this.projection?.groups ?? []) {
+        const gx = x + group.x * scale, gy = y + group.y * scale;
+        const gw = group.width * scale, gh = group.height * scale;
+        if (gx > width || gy > height || gx + gw < 0 || gy + gh < 0) continue;
+        context.beginPath();
+        context.roundRect(gx, gy, gw, gh, 12);
+        context.stroke();
+        context.fillText(group.label, gx + 10, gy + 16, Math.max(1, gw - 20));
+      }
+    }
+    const green = themed("--color-green", "#3b9f5e");
+    const drawn = new Set<string>();
+    for (const [id] of visible) {
+      for (const edge of this.links.get(id) ?? []) {
+        if (drawn.has(edge.id)) continue;
+        drawn.add(edge.id);
+        const from = visible.get(edge.from) ?? this.nodes.get(edge.from);
+        const to = visible.get(edge.to) ?? this.nodes.get(edge.to);
+        if (!from || !to) continue;
+        const direction = to.x >= from.x ? 1 : -1;
+        const first = point(from, detailed.has(from.id) ? direction : 0);
+        const last = point(to, detailed.has(to.id) ? -direction : 0);
+        const bend = direction * Math.min(140, Math.abs(last.x - first.x) / 2);
+        context.strokeStyle = edge.detached ? muted : colors[edge.kind];
+        context.globalAlpha = edge.detached ? 0.34 : 0.82;
+        context.setLineDash(edge.detached ? [2, 5] : edge.kind === "merge" && !edge.path ? [6, 4] : []);
+        context.beginPath();
+        context.moveTo(first.x, first.y);
+        context.bezierCurveTo(first.x + bend, first.y, last.x - bend, last.y, last.x, last.y);
+        context.stroke();
+      }
+    }
+    context.globalAlpha = 1;
+    context.setLineDash([]);
+    for (const [id, node] of visible) {
+      if (detailed.has(id)) continue;
+      const center = point(node);
+      const size = id === this.selectedId ? 7 : 4;
+      context.fillStyle = !node.message ? colors.revision : node.message.role === "user" ? colors.branch
+        : green;
+      context.beginPath();
+      if (!node.message) context.rect(center.x - size, center.y - size, 2 * size, 2 * size);
+      else if (node.message.role === "user") {
+        context.moveTo(center.x, center.y - size);
+        context.lineTo(center.x + size, center.y);
+        context.lineTo(center.x, center.y + size);
+        context.lineTo(center.x - size, center.y);
+      } else context.arc(center.x, center.y, size, 0, Math.PI * 2);
+      context.fill();
+    }
   }
 
   private center() { return { x: this.stage.clientWidth / 2, y: this.stage.clientHeight / 2 }; }
@@ -287,7 +415,7 @@ export class GraphView extends ItemView {
   private setCamera(camera: Camera, save = true) {
     const limit = (number: number) => Math.max(-1e9, Math.min(1e9, number));
     this.camera = { ...camera, x: limit(camera.x), y: limit(camera.y) };
-    this.paintCamera();
+    this.schedulePaint();
     if (save) this.plugin.controller?.setCamera(this.camera);
   }
 
@@ -303,8 +431,10 @@ export class GraphView extends ItemView {
 
   private beginDrag(event: PointerEvent) {
     if (event.button !== 0 || this.drag || !this.camera) return;
-    const id = (event.target as HTMLElement).closest<HTMLElement>("[data-graph-branch]")?.dataset.graphBranch;
-    const node = this.projection?.nodes.find(item => item.branch.id === id);
+    const targetId = (event.target as HTMLElement).closest<HTMLElement>("[data-graph-branch]")?.dataset.graphBranch;
+    const target = targetId ? this.nodes.get(targetId) : this.hit(event);
+    const node = target && !target.message ? target : undefined;
+    const id = node?.id;
     const origin = node ?? this.camera;
     this.drag = { id, pointer: event.pointerId, start: { x: event.clientX, y: event.clientY },
       origin, point: origin, moved: false };
@@ -323,7 +453,7 @@ export class GraphView extends ItemView {
     }
     const scale = drag.id ? camera.scale : 1;
     drag.point = { x: drag.origin.x + dx / scale, y: drag.origin.y + dy / scale };
-    if (drag.id) this.paintPositions();
+    if (drag.id) this.schedulePaint();
     else this.setCamera({ ...camera, ...drag.point }, false);
   }
 
@@ -335,12 +465,12 @@ export class GraphView extends ItemView {
     this.ignoreClick = Date.now() + 150;
     this.stage.classList.remove("is-dragging");
     if (drag.id) {
-      const node = this.projection?.nodes.find(item => item.branch.id === drag.id);
+      const node = this.nodes.get(drag.id);
       if (save && node) {
         const clamp = (n: number) => Math.max(-1e9, Math.min(1e9, Math.round(n)));
         this.select(drag.id);
         this.plugin.controller?.setNode(node.branch, { x: clamp(drag.point.x), y: clamp(drag.point.y), group: node.group });
-      } else this.paintPositions();
+      } else this.schedulePaint();
     } else {
       this.setCamera({ ...(save ? drag.point : drag.origin), scale: camera.scale });
     }

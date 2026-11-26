@@ -21,3 +21,10 @@ Earlier host checks covered knowledge undo, scoped reads, exact dispatch, native
 - Chat opens in the central workspace, with branch tabs, Markdown, an anchored composer and native action menus. Graph and Memory have separate views. The context inspector groups modes, request parts, budget, payload and advanced controls. Chat and Graph share one active usage widget.
 - Verified on Windows Obsidian Desktop 1.12.7 with Mock in an isolated vault. Checked four nested branches, scroll restoration and repeated switches. Wide and narrow layouts kept 2 and 1 transcript DOMs and selection listeners respectively. Disabling the plugin left zero. Also checked Markdown, send/stop, prompt rewrite, context payload, graph actions, memory creation and filters, and unavailable quota.
 - Checks on 2026-11-25: typecheck, lint, all 35 tests, build. Local screenshots are in dist/ui-preview/. Current providers do not expose selectable reasoning effort. The redesign smoke used no live LLM requests.
+
+## ThoughtDAG-inspired canvas and agents
+
+- Studied the local archive's conversation cards, structural wires and reference blocks. Dendrite now renders separate chat, prompt and answer nodes. At low zoom, the viewport-sized Canvas 2D replaces DOM cards with primitives.
+- Context links now support anchored full paths, snapshots and reversible detachment. A fixture reduced the inspector's estimated input from 265 to 202 tokens by disconnecting one path. A separate test indexed more than 6,000 nodes.
+- Codex reuses the existing official CLI sign-in and uses its Agent subfolder for writes. The compatible API option accepts streaming Chat Completions. Obsidian in the provided plugins-test vault detected the saved Codex sign-in and kept it after reload. No live model request or live agent write was performed.
+- Checks on 2026-11-26: typecheck, lint, 39 tests, build. An isolated Obsidian fixture verified graph details, context merge and detach, low-zoom DOM cleanup and opening the selected message. Local screenshots are in dist/dag-preview/.

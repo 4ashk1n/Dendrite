@@ -166,10 +166,23 @@ export class ChatController {
     if (!archived) this.activate(branch);
   }
 
-  merge(target: Branch, source: Branch, messageId: string, snapshot: string) {
-    const merge = mergeSnapshot(this.chat, target, source, messageId, snapshot);
+  merge(target: Branch, source: Branch, messageId: string, snapshot: string, mode?: "path") {
+    const merge = mergeSnapshot(this.chat, target, source, messageId, snapshot, mode);
     this.graphChanged();
     return merge;
+  }
+
+  setContextLink(branch: Branch, link: "parent" | string, attached: boolean) {
+    if (this.disposed || branch.archived || !this.chat.branches.includes(branch)) return;
+    if (link === "parent") {
+      if (!branch.parentId) return;
+      branch.detachedParent = !attached || undefined;
+    } else {
+      const merge = branch.merges.find(item => item.id === link);
+      if (!merge) return;
+      merge.detached = !attached || undefined;
+    }
+    this.graphChanged();
   }
 
   setScroll(branch: Branch, scroll?: Scroll) {
@@ -258,6 +271,7 @@ export class ChatController {
     const answer = turn.assistant;
     this.active.set(branch.id, { abort: active, done });
     branch.turns.push(turn);
+    this.graphVersion++;
     if (!original) branch.draft = "";
     this.notify();
     let iterator: AsyncIterator<StreamEvent> | undefined;
@@ -306,6 +320,7 @@ export class ChatController {
       if (answer.usageAttempt?.estimate && answer.content) answer.usageAttempt.estimate.output = estimate(answer.content);
       await this.flush();
       this.active.delete(branch.id);
+      this.graphVersion++;
       this.usageVersion++;
       settled();
       this.notify();

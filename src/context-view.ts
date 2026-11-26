@@ -1,6 +1,7 @@
 import { Modal, setIcon, SuggestModal } from "obsidian";
 import { resolveHistory } from "./branches.ts";
 import { actionButton } from "./branch-dialogs.ts";
+import { codexInput, externalPayload } from "./additional-providers.ts";
 import { responsesPayload } from "./chatgpt.ts";
 import { createSummary } from "./context.ts";
 import { contextLimits, defaultContext, modes } from "./context-types.ts";
@@ -267,8 +268,9 @@ export class ContextInspector extends Modal {
     }
     const payload = this.panel.createEl("details", { cls: "dendrite-payload-section" });
     payload.createEl("summary", { text: t("clientPayload") + " · " + request.model });
-    const wire = provider === "chatgpt" ? responsesPayload(request) : request;
-    payload.createEl("pre", { text: JSON.stringify(wire, null, 2), cls: "dendrite-context-payload" });
+    const wire = provider === "chatgpt" ? responsesPayload(request) : provider === "codex" ? codexInput(request)
+      : provider === "external" ? externalPayload(request) : request;
+    payload.createEl("pre", { text: typeof wire === "string" ? wire : JSON.stringify(wire, null, 2), cls: "dendrite-context-payload" });
     const footer = this.panel.createDiv("dendrite-inspector-actions");
     const send = iconButton(footer, "arrow-up", t("sendInspected"), () => {
       send.disabled = true;

@@ -33,7 +33,7 @@ export function ensureOk(response: Response) {
   throw new ProviderError("provider");
 }
 
-async function* sse(body: ReadableStream<Uint8Array>): AsyncGenerator<string> {
+export async function* sse(body: ReadableStream<Uint8Array>): AsyncGenerator<string> {
   const reader = body.getReader();
   const decoder = new TextDecoder();
   let buffer = "";

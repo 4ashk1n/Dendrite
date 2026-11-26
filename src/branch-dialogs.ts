@@ -80,9 +80,16 @@ export class MergeDialog extends Modal {
     const targets = this.controller.chat.branches.filter(branch => !branch.archived && branch !== this.source
       && !branch.merges.some(merge => merge.anchor.messageId === this.message.id));
     for (const branch of targets) select.createEl("option", { value: branch.id, text: branch.title });
+    const kind = form.createEl("label", { text: t("mergeMode") }).createEl("select");
+    kind.createEl("option", { value: "snapshot", text: t("mergeSnapshot") });
+    kind.createEl("option", { value: "path", text: t("mergeContextPath") });
     const details = form.createEl("label", { text: t("mergeSnapshot") });
     const text = details.createEl("textarea", { attr: { rows: "6", required: "true" } });
     text.value = this.excerpt;
+    kind.addEventListener("change", () => {
+      details.hidden = kind.value === "path";
+      text.disabled = details.hidden;
+    });
     const submit = form.createEl("button", { text: t("confirmMerge"), attr: { type: "submit" }, cls: "mod-cta" });
     submit.disabled = !targets.length;
     if (!targets.length) form.createEl("small", { text: t("mergeUnavailable") });
@@ -91,7 +98,7 @@ export class MergeDialog extends Modal {
       const target = this.controller.branch(select.value);
       if (!target || !text.value.trim()) return;
       try {
-        this.controller.merge(target, this.source, this.message.id, text.value);
+        this.controller.merge(target, this.source, this.message.id, text.value, kind.value === "path" ? "path" : undefined);
         new Notice(t("mergeSaved") + " · " + target.title);
         this.close();
       } catch {

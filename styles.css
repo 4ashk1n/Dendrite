@@ -392,7 +392,7 @@
   user-select: none;
 }
 .dendrite-graph-node[aria-pressed="true"] { outline: 2px solid color-mix(in srgb, var(--d-muted) 75%, transparent); }
-.dendrite-graph-node.is-current strong::before {
+.dendrite button.dendrite-graph-node.is-current strong::before {
   content: "";
   display: inline-block;
   width: 6px;
@@ -605,4 +605,21 @@
   .dendrite-usage-spark canvas { width: 72px; }
   .dendrite-graph-usage:not(:empty) { inset-block-start: var(--d-space-4); inset-block-end: auto; }
   .dendrite-graph-usage .dendrite-usage-popover { bottom: auto; top: 100%; }
+}
+
+.dendrite-graph-ink { position: absolute; inset: 0; width: 100%; height: 100%; }
+.dendrite button.dendrite-graph-node { align-content: start; text-align: start; }
+.dendrite button.dendrite-graph-node.is-chat { border-inline-start: 3px solid var(--color-purple); }
+.dendrite button.dendrite-graph-node.is-user { border-inline-start: 3px solid var(--color-cyan); }
+.dendrite button.dendrite-graph-node.is-assistant { border-inline-start: 3px solid var(--color-green); }
+.dendrite-graph-preview {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.4;
+  color: var(--text-muted);
+  font-size: 12px;
 }
