@@ -84,3 +84,8 @@ Earlier host checks covered knowledge undo, scoped reads, exact dispatch, native
 - Enabled automatic Codex memory by default for selected projects with eligible permissions and context. An explicit opt-out is preserved and the project view shows the active state or blocker.
 - For direct explanation requests, the existing reply supplies a short local entry when the provider omits the structured proposal. Finished replies can also be saved manually without a new provider call.
 - Checks on 2026-11-26: typecheck, lint, 53 tests, build. In isolated Obsidian verified fallback saving from a plain simulated Codex reply, Russian tag matching, the status toggle, opt-out and manual saving.
+
+## Branch source visibility
+
+- Linked documents now appear under a collapsed “Branch sources” panel outside the draft. The list offers detach and opens the context inspector to see the request’s selected excerpts.
+- Checks on 2026-11-26: typecheck, lint, 53 tests, build. Isolated Obsidian verified collapsed and narrow layouts, persistence across messages, exclusion in Minimal context, inclusion in Full, and unlinking.

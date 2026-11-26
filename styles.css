@@ -163,7 +163,8 @@
 }
 @media (prefers-reduced-motion: reduce) { .dendrite-page { animation: none; } }
 
-.dendrite-page-header {
+.dendrite-page-header,
+.dendrite-page-sources {
   flex: 0 0 auto;
   width: min(100%, 780px);
   margin-inline: auto;
@@ -319,7 +320,13 @@
   line-height: 1.5;
 }
 .dendrite-chat-documents { display: flex; flex-wrap: wrap; gap: 4px; max-height: 76px; overflow-y: auto; }
-.dendrite-chat-documents[hidden] { display: none; }
+.dendrite-page-sources { padding-block-start: 0; }
+.dendrite-branch-sources[hidden] { display: none; }
+.dendrite-branch-sources { color: var(--text-muted); font-size: 12px; }
+.dendrite-branch-sources summary { cursor: pointer; width: fit-content; padding-block: 4px; }
+.dendrite-branch-sources summary:hover { color: var(--text-normal); }
+.dendrite-branch-sources-help { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-top: 4px; }
+.dendrite-branch-sources-help small { font-size: inherit; }
 .dendrite-chat-document { display: inline-flex; align-items: center; gap: 4px; min-width: 0; max-width: 100%; padding-inline: 8px 2px; background: var(--background-secondary); border-radius: 8px; font-size: 12px; color: var(--text-muted); }
 .dendrite-chat-document-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dendrite .dendrite-chat-document .dendrite-action { min-width: 24px; width: 24px; height: 24px; padding: 4px; }
@@ -593,6 +600,7 @@
   .dendrite-brand { font-size: 14px; }
   .dendrite-plan-label { display: none; }
   .dendrite-page-header,
+  .dendrite-page-sources,
   .dendrite-flow { padding-inline: var(--d-space-3); }
   .dendrite-composer { width: calc(100% - 24px); margin-bottom: var(--d-space-2); }
   .dendrite-memory-layout { display: flex; flex-direction: column; }

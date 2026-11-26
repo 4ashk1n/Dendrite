@@ -70,6 +70,7 @@ export class Transcript extends Component {
     this.el.dataset.branchId = branch.id;
     this.el.tabIndex = -1;
     this.header = el.createDiv("dendrite-page-header");
+    const context = el.createDiv("dendrite-page-sources");
     this.list = el.createDiv("dendrite-transcript");
     this.list.tabIndex = 0;
     this.empty = this.list.createDiv("dendrite-empty");
@@ -93,7 +94,7 @@ export class Transcript extends Component {
     this.send = commands.createEl("button", { attr: { type: "submit" }, cls: "dendrite-action dendrite-send" });
 
     const signal = this.listeners.signal;
-    this.attachments = new ChatDocuments(form, left, plugin, controller, branch, signal, () => this.update());
+    this.attachments = new ChatDocuments(form, left, context, () => this.openInspector(), plugin, controller, branch, signal, () => this.update());
     form.addEventListener("submit", event => {
       event.preventDefault();
       if (controller.isBusy(branch)) controller.cancel(branch);

@@ -11,15 +11,21 @@ import { iconButton, menuButton } from "./ui.ts";
 
 export class ChatDocuments {
   private readonly button: HTMLButtonElement;
+  private readonly sources: HTMLDetailsElement;
+  private readonly summary: HTMLElement;
   private readonly chips: HTMLElement;
   private rendered = "";
   busy = false;
 
-  constructor(form: HTMLFormElement, actions: HTMLElement, private readonly plugin: Dendrite,
+  constructor(form: HTMLFormElement, actions: HTMLElement, context: HTMLElement, inspect: () => void, private readonly plugin: Dendrite,
     private readonly controller: ChatController, private readonly branch: Branch, signal: AbortSignal, changed: () => void) {
-    this.chips = form.createDiv("dendrite-chat-documents");
-    form.insertBefore(this.chips, actions.parentElement === form ? actions : actions.parentElement);
-    this.chips.hidden = true;
+    this.sources = context.createEl("details", { cls: "dendrite-branch-sources" });
+    this.sources.hidden = true;
+    this.summary = this.sources.createEl("summary");
+    this.chips = this.sources.createDiv("dendrite-chat-documents");
+    const note = this.sources.createDiv("dendrite-branch-sources-help");
+    note.createEl("small", { text: t("documentBranchHint") });
+    iconButton(note, "sliders-horizontal", t("contextInspector"), inspect);
     const input = form.createEl("input", { attr: { type: "file", multiple: "", accept: documentAccept } });
     input.hidden = true;
     const add = async (uploads: { name: string; load: () => Promise<string> }[]) => {
@@ -67,7 +73,7 @@ export class ChatDocuments {
         name: file.name, load: () => documents.importFile(file),
       })));
     };
-    this.button = menuButton(actions, "paperclip", t("documentAttach"), () => [
+    this.button = menuButton(actions, "paperclip", t("documentAttachBranch"), () => [
       { icon: "upload", label: t("documentImport"), description: t("documentChatImportHint"), run: () => input.click() },
       { icon: "folder-open", label: t("documentPick"), description: t("documentChatPickHint"), run: () => {
         const documents = plugin.documents;
@@ -112,7 +118,9 @@ export class ChatDocuments {
     if (key === this.rendered) return;
     this.rendered = key;
     this.chips.empty();
-    this.chips.hidden = !documents.length;
+    this.sources.hidden = !documents.length;
+    if (!documents.length) this.sources.open = false;
+    this.summary.setText(t("documentBranchSources") + " · " + documents.length);
     for (const { id, path } of documents) {
       const name = path.split("/").at(-1) ?? path;
       const chip = this.chips.createDiv({ cls: "dendrite-chat-document", attr: { title: path } });

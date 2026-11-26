@@ -29,16 +29,18 @@ export class GraphComposer {
     const header = this.element.createDiv("dendrite-node-composer-header");
     header.createEl("strong", { text: node.branch.title });
     iconButton(header, "x", t("graphCloseComposer"), close);
+    const context = forks ? undefined : this.element.createDiv();
     this.preview = this.element.createDiv("dendrite-node-composer-preview");
     this.preview.hidden = true;
     this.status = this.element.createEl("small", { attr: { role: "status" }, cls: "dendrite-node-composer-status" });
     const form = this.element.createEl("form");
     this.input = form.createEl("textarea", { attr: { rows: "2", placeholder: t("draft"), "aria-label": t("draft") } });
     const actions = form.createDiv("dendrite-node-composer-actions");
-    if (!forks) {
-      this.attachments = new ChatDocuments(form, actions, plugin, controller, node.branch, this.lifetime.signal, () => this.update());
-      iconButton(actions, "sliders-horizontal", t("contextInspector"), () =>
-        plugin.showModal(new ContextInspector(plugin, node.branch)));
+    if (context) {
+      const inspect = () => plugin.showModal(new ContextInspector(plugin, node.branch));
+      this.attachments = new ChatDocuments(form, actions, context, inspect, plugin, controller, node.branch,
+        this.lifetime.signal, () => this.update());
+      iconButton(actions, "sliders-horizontal", t("contextInspector"), inspect);
     }
     iconButton(actions, "settings-2", t("modelSettings"), () => plugin.showModelSettings());
     this.provider = menuButton(actions, "chevron-down", plugin.providerName(), () => [
