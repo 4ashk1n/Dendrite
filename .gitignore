@@ -3,3 +3,14 @@ node_modules/
 main.js
 dist/
 /src/thoughtdag-main.zip
+
+# Local development documents
+/AGENTS.md
+/ARCHITECTURE.md
+/DECISIONS.md
+/PROGRESS.md
+/PROMPTS.md
+/ROADMAP.md
+/SPEC.md
+/TEST_PLAN.md
+/UI_SPEC.md

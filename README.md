@@ -52,6 +52,4 @@ npm test
 npm run build
 ```
 
-[Архитектура](ARCHITECTURE.md) · [Интерфейс](UI_SPEC.md) · [План проверок](TEST_PLAN.md) · [История изменений](PROGRESS.md)
-
 Проект распространяется по [лицензии MIT](LICENSE).
