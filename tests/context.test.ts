@@ -1,3 +1,4 @@
+import { projectMemoryCommand } from "../src/memory.ts";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { test } from "node:test";
@@ -182,4 +183,12 @@ test("concept aliases, review proposals, persisted provenance and undo affect on
   assert.deepEqual(undone.sources, [source]);
   assert.equal(b.status, "unspecified");
   assert.equal(undoKnowledge(undone).status, "learning");
+});
+
+test("only explicitly addressed project memory commands are handled locally", () => {
+  assert.equal(projectMemoryCommand("Запиши в память проекта, что тестовая запись."), "тестовая запись.");
+  assert.equal(projectMemoryCommand("Please save to project memory: build with lint first."), "build with lint first.");
+  assert.equal(projectMemoryCommand("Что хранится в памяти проекта?"), undefined);
+  assert.equal(projectMemoryCommand("«Запиши в память проекта: цитата»"), undefined);
+  assert.equal(projectMemoryCommand("Сохрани в память проекта"), undefined);
 });

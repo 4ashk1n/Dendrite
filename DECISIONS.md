@@ -28,3 +28,5 @@ Append concise dated decisions with rationale and consequences; never rewrite hi
 - 2026-11-26, conversation refinements: normalize legacy message positions into pairs, render canvas merges against the next turn, and fetch Codex model capabilities using local App Server metadata. DOCX extraction reads bounded document.xml only. PDF extraction uses a bounded local text helper.
 - 2026-11-26, canvas readability: generate section ribbons and arrows from the same curve. Keep the expanded preview anchored outside the spatial index and open the full chat in a native side split. Generation clocks update only while a visible response is active.
 - 2026-11-26, document budget: fit linked document excerpts by their serialized token estimate, reserve room for conversation history, and expose partial inclusion in the inspector.
+
+- 2026-11-26, project memory: route explicit composer commands through the managed Markdown store so agent workspace files cannot be mistaken for project memory.

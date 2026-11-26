@@ -23,6 +23,15 @@ const strings = (value: unknown): string[] => Array.isArray(value)
 const isStatus = (value: unknown): value is KnowledgeStatus =>
   knowledgeStatuses.some(status => value === status);
 
+export function projectMemoryCommand(draft: string): string | undefined {
+  const text = draft.trim();
+  const command = /^(?:(?:пожалуйста[,]?\s+)?(?:запиши|сохрани|добавь|запомни)\s+в\s+память\s+проекта|(?:please\s+)?(?:save|record|add)\s+to\s+(?:the\s+)?project\s+memory)(?=\s|[:,]|$)[\s:,]*/iu;
+  const prefix = command.exec(text);
+  if (!prefix) return;
+  const note = text.slice(prefix[0].length).replace(/^(?:что|that)(?=\s)\s+/iu, "").trim();
+  if (note) return note;
+}
+
 export function normalizeTerm(text: string): string {
   return text.normalize("NFKC").trim().toLowerCase().replace(/[\s_-]+/gu, " ");
 }

@@ -8,6 +8,7 @@ import { contextLimits, defaultContext, modes } from "./context-types.ts";
 import type { ContextSettings, NotePin } from "./context-types.ts";
 import { validContext } from "./domain.ts";
 import type { Branch } from "./domain.ts";
+import { projectMemoryCommand } from "./memory.ts";
 import { markdownLabel } from "./markdown.ts";
 import { t } from "./i18n.ts";
 import type Dendrite from "./main.ts";
@@ -226,6 +227,14 @@ export class ContextInspector extends Modal {
   private async refresh() {
     if (this.closed) return;
     const id = ++this.previewId;
+    if (projectMemoryCommand(this.branch.draft)) {
+      this.panel.empty();
+      this.panel.createEl("p", { text: t("projectMemoryLocal") });
+      iconButton(this.panel, "save", t("confirm"), () => {
+        void this.plugin.send(undefined, this.branch, undefined, () => this.close());
+      }, { text: true, cls: "dendrite-primary" });
+      return;
+    }
     for (const item of this.panel.querySelectorAll<HTMLDetailsElement>(".dendrite-source-group")) {
       const key = item.dataset.group!;
       if (item.open) this.expandedGroups.add(key);

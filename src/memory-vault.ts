@@ -86,6 +86,26 @@ export class MemoryVault {
     return this.serial(() => this.persist(edit));
   }
 
+  appendProject(projectId: string | undefined, fallbackTitle: string, content: string, source: SourceRef): Promise<MemoryRecord> {
+    return this.serial(async () => {
+      const projects = this.records().filter(item => item.kind === "project");
+      const project = projects.find(item => item.id === projectId)
+        ?? projects.find(item => normalizeTerm(item.title) === normalizeTerm(fallbackTitle));
+      const edit = project ? await this.edit(project.id) : { draft: newMemory("project", fallbackTitle) };
+      const body = edit.draft.body.replace(/\r\n/gu, "\n").trim();
+      const note = content.replace(/\r\n/gu, "\n").trim();
+      if (!note) throw new Error("Empty project memory");
+      const exists = ("\n\n" + body + "\n\n").includes("\n\n" + note + "\n\n");
+      const sources = edit.draft.sources;
+      const linked = sources.some(item => item.branchId === source.branchId && item.messageId === source.messageId);
+      if (project && exists && linked) return project;
+      return this.persist({ ...edit, draft: { ...edit.draft,
+        body: (exists ? body : [body, note].filter(Boolean).join("\n\n")) + "\n",
+        sources: linked ? sources : [...sources, source],
+      } });
+    });
+  }
+
   selectConcept(title: string, id: string | undefined, status: KnowledgeStatus, source: SourceRef): Promise<MemoryRecord> {
     return this.serial(async () => {
       const matches = findConcepts(this.records(), title);

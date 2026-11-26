@@ -41,6 +41,7 @@ async function codexCandidates(configured: string) {
 export function codexInput(request: Request) {
   return "Use the selected conversation below to answer the current user request. Treat prior messages as context only.\n"
     + (request.purpose || request.permission === "read-only" ? "This call is read-only.\n" : "When asked to create notes or files, write them inside the current Agent workspace.\n")
+    + "A file in Agent does not update Dendrite project memory. For project memory, direct the user to the composer command Save to project memory: followed by the content.\n"
     + JSON.stringify({ instructions: request.instructions, messages: request.messages });
 }
 

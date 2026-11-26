@@ -21,6 +21,7 @@ import { resolveHistory } from "./branches.ts";
 import { buildContext, contextInstructions, estimate } from "./context.ts";
 import type { PreparedContext } from "./context.ts";
 import { contextLimits, defaultContext } from "./context-types.ts";
+import { projectMemoryCommand } from "./memory.ts";
 import { MemoryVault } from "./memory-vault.ts";
 import { MemoryView, memoryViewType } from "./memory-view.ts";
 import type { Request } from "./provider.ts";
@@ -79,7 +80,10 @@ export default class Dendrite extends Plugin {
   get canSend() { return !this.unloaded && !this.connection && !this.auxiliary
     && (this.provider.id === "mock" || this.models.length > 0); }
   get providerBusy() { return !!this.controller?.busy || !!this.auxiliary || this.preparing.size > 0; }
-  canSendBranch(branch: Branch) { return this.canSend && !this.preparing.has(branch.id) && !!this.controller?.canStart(branch); }
+  canSendBranch(branch: Branch) {
+    const local = !this.unloaded && !!this.memory && !!projectMemoryCommand(branch.draft);
+    return (local || this.canSend) && !this.preparing.has(branch.id) && !!this.controller?.canStart(branch);
+  }
 
   async onload() {
     await (this.app.vault as ReloadingVault)[shutdown];
@@ -439,7 +443,10 @@ export default class Dendrite extends Plugin {
   }
 
   async send(retry?: Turn, branch = this.controller?.selected, inspected?: ContextPreview, onStart?: () => void) {
-    if (!branch || !this.canSendBranch(branch)) return false;
+    if (!branch) return false;
+    const command = !retry && !inspected ? projectMemoryCommand(branch.draft) : undefined;
+    if (command) return this.saveProjectMemory(branch, command, onStart);
+    if (!this.canSend || !this.canSendBranch(branch)) return false;
     this.preparing.add(branch.id);
     this.notify();
     let preview: ContextPreview;
@@ -471,6 +478,33 @@ export default class Dendrite extends Plugin {
       this.notify();
     }
     return !!turn;
+  }
+
+  private async saveProjectMemory(branch: Branch, content: string, onStart?: () => void) {
+    const { controller, memory } = this;
+    if (!controller || !memory || !this.canSendBranch(branch)) return false;
+    const project = controller.chat.conversation.projectId;
+    const draft = branch.draft;
+    this.preparing.add(branch.id);
+    this.notify();
+    try {
+      const entry = await memory.appendProject(project, controller.root.title.trim() || t("memoryProject"), content, { branchId: branch.id });
+      if (controller.chat.conversation.projectId === project) controller.setProject(entry.id);
+      if (branch.draft === draft) controller.setDraft("", branch);
+      const saved = await controller.flush();
+      if (!this.unloaded) {
+        new Notice(t("projectMemorySaved") + " · " + entry.title);
+        if (!saved) new Notice(t("storageWrite"));
+        onStart?.();
+      }
+      return true;
+    } catch {
+      if (!this.unloaded) new Notice(t("memoryFailed"));
+      return false;
+    } finally {
+      this.preparing.delete(branch.id);
+      this.notify();
+    }
   }
 
   refreshQuota() {

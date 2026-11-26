@@ -59,3 +59,8 @@ Earlier host checks covered knowledge undo, scoped reads, exact dispatch, native
 - Large attached documents now contribute bounded excerpts within the request budget instead of being dropped whole. Documents share the available space and history retains an allowance. The inspector labels partial sources explicitly.
 - Reproduced the linked PDF case in plugins-test with offline request construction. Its original 11,060-token source was excluded from the 7,168-token allowance. The corrected request contains a 5,952-token excerpt and all seven previously included history parts. No live model request was sent.
 - Checks on 2026-11-26: typecheck, lint, 46 tests, build.
+
+## Explicit project memory writes
+
+- A direct save-to-project-memory command in chat appends to managed project Markdown locally. It creates or selects a project when needed and preserves branch provenance. The agent workspace stays separate from the memory index.
+- Checks on 2026-11-26: typecheck, lint, 47 tests, build. Isolated Obsidian verified appending and deduplicating, showing the record in Project Memory, and including it in Smart context after reload without provider dispatch.
