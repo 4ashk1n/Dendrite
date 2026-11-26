@@ -42,3 +42,5 @@ Append concise dated decisions with rationale and consequences; never rewrite hi
 - 2026-11-26, branch source visibility: display persistent document links outside the message draft. Keep request-specific inclusion and budget status in the context inspector.
 
 - 2026-11-26, generation deadline: persist a local timeout per vault. Zero disables it; positive values bound new generation requests. Provider and login deadlines are independent.
+
+- 2026-11-27, public distribution: publish Dendrite under the MIT license. Use screenshots from a disposable vault with mock data for the public README.

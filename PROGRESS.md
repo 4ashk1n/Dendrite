@@ -94,3 +94,8 @@ Earlier host checks covered knowledge undo, scoped reads, exact dispatch, native
 
 - Dendrite settings now accept 0–60 minutes per generation. The default is 10 minutes. Zero omits the local timer for chat, summaries and prompt rewriting while keeping manual cancellation.
 - Checks on 2026-11-26: typecheck, lint, 54 tests, build. Isolated Obsidian verified saving zero, immediate application to new generations and persistence after plugin reload.
+
+## Public repository
+
+- Prepared the public README with current chat, canvas and project-memory screenshots from a disposable Obsidian vault. Added the MIT license and package metadata.
+- Checks on 2026-11-27: typecheck, lint, 54 tests and build. Reviewed all three screenshots and checked that local reference files and build output are ignored.
