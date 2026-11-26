@@ -12,6 +12,7 @@ export type Request = {
   model: string;
   effort?: Effort;
   permission?: CodexPermission;
+  autoProjectMemory?: boolean;
   mode: "chat";
   instructions?: string;
   purpose?: Exclude<UsagePurpose, "chat">;
@@ -21,6 +22,7 @@ export type Model = { id: string; label: string; efforts?: Effort[] };
 export type StreamEvent =
   | { type: "delta"; text: string }
   | { type: "usage"; usage: Usage }
+  | { type: "project-memory"; text: string }
   | { type: "complete" }
   | { type: "error"; code: ErrorCode };
 

@@ -8,7 +8,7 @@ import { collectDraft, RewriteDraft, rewriteLimits } from "../src/draft-tools.ts
 import { MockProvider } from "../src/provider.ts";
 import type { Provider, Request, StreamEvent } from "../src/provider.ts";
 import { QuotaMonitor } from "../src/quota.ts";
-import { dailyUsage, quotaWindows, usageEvents } from "../src/usage.ts";
+import { dailyUsage, dashboardUsage, quotaWindows, usageEvents } from "../src/usage.ts";
 import type { UsageEvent } from "../src/usage.ts";
 
 const now = Date.parse("2026-11-25T00:20:00Z");
@@ -61,8 +61,13 @@ test("retries get one distinct attempt, usage reports override estimates and loc
   }
   const second = await controller.send(new Success(0), "mock", first);
   assert.ok(second);
-  const events = usageEvents(parseChat(JSON.stringify(chat)));
+  const restored = parseChat(JSON.stringify(chat));
+  const events = usageEvents(restored);
   assert.equal(events.length, 2);
+  const real = makeEvent({ branchId: controller.root.id });
+  restored.auxiliaryUsage = [real, makeEvent({ provider: "mock", estimate: { input: 18 } }),
+    makeEvent({ usage: { source: "mock", input: 1, output: 0 } })];
+  assert.deepEqual(dashboardUsage(restored), [real]);
   assert.notEqual(first.assistant.requestId, second.assistant.requestId);
   assert.equal(events.find(event => event.requestId === first.assistant.requestId)?.status, "error");
   const totals = dailyUsage(events, Date.now()).totals;
@@ -93,6 +98,9 @@ test("quota source exposes two mock windows and stale, offline and unsupported s
   const mock = new MockProvider(0, () => now);
   const controller = new AbortController();
   const sample = await mock.getQuota(controller.signal);
+  const mockMonitor = new QuotaMonitor(() => {}, () => now);
+  await mockMonitor.refresh(mock, true, true);
+  assert.deepEqual(mockMonitor.snapshot, { state: "unsupported" });
   const windows = quotaWindows(sample, now);
   assert.equal(windows.length, 2);
   assert.deepEqual(windows.map(window => window.percent), [70, 74]);

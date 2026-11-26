@@ -1,3 +1,4 @@
+import { ChatDocuments } from "./chat-documents.ts";
 import { Component, MarkdownRenderer, Notice, setIcon } from "obsidian";
 import { lineage } from "./branches.ts";
 import { actionButton, ConfirmArchive, MergeDialog, TextDialog } from "./branch-dialogs.ts";
@@ -53,6 +54,7 @@ export class Transcript extends Component {
   private closed = false;
   private scrollFrame?: number;
   private restoreFrame?: number;
+  private readonly attachments: ChatDocuments;
   private savedScroll?: Scroll;
   private selection?: { messageId: string; start?: number; end?: number; menu: HTMLElement };
   private unsubscribeMemory?: () => void;
@@ -93,10 +95,11 @@ export class Transcript extends Component {
     this.send = commands.createEl("button", { attr: { type: "submit" }, cls: "dendrite-action dendrite-send" });
 
     const signal = this.listeners.signal;
+    this.attachments = new ChatDocuments(form, left, plugin, controller, branch, signal, () => this.update());
     form.addEventListener("submit", event => {
       event.preventDefault();
       if (controller.isBusy(branch)) controller.cancel(branch);
-      else void plugin.send(undefined, branch);
+      else if (!this.attachments.busy) void plugin.send(undefined, branch);
     }, { signal });
     this.draft.addEventListener("input", () => controller.setDraft(this.draft.value, branch), { signal });
     this.draft.addEventListener("keydown", event => {
@@ -183,7 +186,8 @@ export class Transcript extends Component {
     if (this.draft.value !== branch.draft) this.draft.value = branch.draft;
     this.draft.disabled = branch.archived;
     const busy = controller.isBusy(branch);
-    this.send.disabled = !busy && (!branch.draft.trim() || !canSend);
+    this.attachments.update();
+    this.send.disabled = !busy && (!branch.draft.trim() || !canSend || this.attachments.busy);
     const state = busy ? "stop" : "send";
     if (this.send.dataset.state !== state) {
       this.send.dataset.state = state;

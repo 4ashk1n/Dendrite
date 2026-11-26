@@ -1,7 +1,7 @@
 import { responsesPayload } from "../src/chatgpt.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { codexArgs, codexInput, ExternalProvider, externalConnection, externalPayload } from "../src/additional-providers.ts";
+import { codexArgs, codexInput, codexQuota, codexStructuredReply, ExternalProvider, externalConnection, externalPayload } from "../src/additional-providers.ts";
 import type { Request, StreamEvent } from "../src/provider.ts";
 
 const request: Request = { requestId: "test", model: "test-agent", mode: "chat", instructions: "system",
@@ -37,4 +37,29 @@ test("model, effort and read-only settings are reflected in the provider request
   assert.ok(args.includes("model_reasoning_effort=high"));
   assert.ok(codexArgs({ ...selected, permission: "workspace-write", purpose: "rewrite" }).includes("read-only"));
   assert.deepEqual(responsesPayload(selected).reasoning, { effort: "high" });
+});
+
+test("Codex maps the main account bucket to remaining percentages and holds absent windows unknown", () => {
+  const primary = { usedPercent: 25, windowDurationMins: 300, resetsAt: 1_796_000_000 };
+  const secondary = { usedPercent: 115, windowDurationMins: 10_080, resetsAt: 1_796_100_000 };
+  const result = codexQuota({ rateLimits: { primary: {} }, rateLimitsByLimitId: { codex: { primary, secondary },
+    other: { primary } } }, 1_795_900_000_000);
+  assert.deepEqual(result, { state: "available", source: "reported", updatedAt: 1_795_900_000_000, windows: [
+    { id: "primary", remaining: 75, total: 100, unit: "percent", durationMs: 18_000_000, resetsAt: 1_796_000_000_000 },
+    { id: "secondary", remaining: 0, total: 100, unit: "percent", durationMs: 604_800_000, resetsAt: 1_796_100_000_000 },
+  ] });
+  assert.deepEqual(codexQuota({ rateLimits: { primary: { ...primary, resetsAt: null } } }), { state: "unsupported" });
+});
+
+test("Codex reserves structured memory for writable chat and separates it from the displayed answer", () => {
+  const enabled = { ...request, autoProjectMemory: true, permission: "workspace-write" } as const;
+  assert.equal(codexArgs(enabled, "schema.json").includes("--output-schema"), true);
+  assert.equal(codexArgs({ ...enabled, permission: "read-only" }, "schema.json").includes("--output-schema"), false);
+  assert.equal(codexArgs({ ...enabled, purpose: "summary" }, "schema.json").includes("--output-schema"), false);
+  assert.match(codexInput(enabled), /lasting project decision/u);
+  assert.deepEqual(codexStructuredReply(JSON.stringify({ answer: "Done", project_memory: "Use two-space indentation." })),
+    { answer: "Done", memory: "Use two-space indentation." });
+  assert.deepEqual(codexStructuredReply(JSON.stringify({ answer: "Done", project_memory: "![[Private note]]" })),
+    { answer: "Done", memory: undefined });
+  assert.equal(codexStructuredReply("ordinary progress"), undefined);
 });

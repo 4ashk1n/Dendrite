@@ -64,3 +64,10 @@ Earlier host checks covered knowledge undo, scoped reads, exact dispatch, native
 
 - A direct save-to-project-memory command in chat appends to managed project Markdown locally. It creates or selects a project when needed and preserves branch provenance. The agent workspace stays separate from the memory index.
 - Checks on 2026-11-26: typecheck, lint, 47 tests, build. Isolated Obsidian verified appending and deduplicating, showing the record in Project Memory, and including it in Smart context after reload without provider dispatch.
+
+## Chat documents, Codex project memory and quota
+
+- Attach via the chat composer or drop a file. Dendrite copies supported files to Sources, links a durable document node to the current branch and shows the attachment in chat. Detaching keeps the file and canvas node.
+- Optional Codex project memory uses the existing writable chat turn to suggest one short entry. Dendrite saves it to managed project Markdown with answer provenance after a completed reply. Smart context includes the selected project's memory.
+- The usage chart, totals and recent requests exclude Mock. Codex shows the remaining percentages and reset times reported by the main account bucket through App Server. The direct ChatGPT adapter still shows quota as unavailable.
+- Checks on 2026-11-26: typecheck, lint, 50 tests, build. Isolated Obsidian verified chat import, request context, graph linkage, detach, narrow layout, Mock filtering, quota rendering and project memory with simulated provider data. After plugin reload, isolated Obsidian reused local Codex authorization and rendered two actual account quota windows without inference.

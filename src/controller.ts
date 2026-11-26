@@ -330,7 +330,8 @@ export class ChatController {
     await this.lastWrite?.catch(() => undefined);
   }
 
-  async send(provider: Provider, model: string, retry?: Turn, branch = this.root, prepared?: Request) {
+  async send(provider: Provider, model: string, retry?: Turn, branch = this.root, prepared?: Request,
+    onProjectMemory?: (text: string) => void) {
     if (!this.canStart(branch)) return;
     const original = retry && branch.turns.includes(retry) && retry.assistant.status !== "complete"
       ? retry : undefined;
@@ -358,6 +359,7 @@ export class ChatController {
     this.graphVersion++;
     if (!original) branch.draft = "";
     this.notify();
+    let memory: string | undefined;
     let iterator: AsyncIterator<StreamEvent> | undefined;
     let timeout: ReturnType<typeof setTimeout> | undefined;
     let abort: (() => void) | undefined;
@@ -382,6 +384,10 @@ export class ChatController {
           answer.status = "complete";
           break;
         }
+        if (event.type === "project-memory") {
+          if (provider.id === "codex" && !request.purpose && request.autoProjectMemory && request.permission === "workspace-write") memory = event.text;
+          continue;
+        }
         if (event.type === "usage") answer.usage = event.usage;
         if (event.type === "delta") answer.content += event.text;
         this.scheduleSave();
@@ -402,12 +408,13 @@ export class ChatController {
       active.abort();
       if (iterator?.return) void Promise.resolve().then(() => iterator?.return?.()).catch(() => undefined);
       if (answer.usageAttempt?.estimate && answer.content) answer.usageAttempt.estimate.output = estimate(answer.content);
-      await this.flush();
+      const saved = await this.flush();
       this.active.delete(branch.id);
       this.graphVersion++;
       this.usageVersion++;
       settled();
       this.notify();
+      if (saved && answer.status === "complete" && memory) onProjectMemory?.(memory);
     }
     return turn;
   }

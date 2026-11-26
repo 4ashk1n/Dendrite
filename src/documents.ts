@@ -10,6 +10,8 @@ import type { ChatStore } from "./storage.ts";
 
 export const documentLimit = (path: string) => binaryExtensions.test(path) ? 16_777_216 : 1_048_576;
 
+export const documentAccept = ".md,.txt,.csv,.tsv,.json,.yaml,.yml,.xml,.log,.pdf,.docx";
+
 export class ContextDocuments {
   readonly folder: string;
   private readonly extracted = new Map<string, { stamp: string; text: Promise<string> }>();
@@ -29,6 +31,11 @@ export class ContextDocuments {
     }
     const content = await this.read(path, documentLimit(path));
     return this.import(path.split("/").at(-1)!, content);
+  }
+
+  async importFile(file: Pick<File, "name" | "size" | "arrayBuffer">) {
+    if (file.size > documentLimit(file.name) || !contextDocumentPath(file.name)) throw new Error("Unsupported file");
+    return this.import(file.name, new Uint8Array(await file.arrayBuffer()));
   }
 
   async import(name: string, bytes: Uint8Array) {

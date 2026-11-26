@@ -21,7 +21,7 @@ import { resolveHistory } from "./branches.ts";
 import { buildContext, contextInstructions, estimate } from "./context.ts";
 import type { PreparedContext } from "./context.ts";
 import { contextLimits, defaultContext } from "./context-types.ts";
-import { projectMemoryCommand } from "./memory.ts";
+import { projectMemoryCommand, projectMemorySuggestion } from "./memory.ts";
 import { MemoryVault } from "./memory-vault.ts";
 import { MemoryView, memoryViewType } from "./memory-view.ts";
 import type { Request } from "./provider.ts";
@@ -61,6 +61,7 @@ export default class Dendrite extends Plugin {
   model = "";
   effort?: Effort;
   codexPermission: CodexPermission = "workspace-write";
+  autoProjectMemory = false;
   connection?: AbortController;
   liveSelected = false;
   private readonly listeners = new Set<() => void>();
@@ -95,6 +96,7 @@ export default class Dendrite extends Plugin {
       this.concurrency = concurrency;
     }
     if (typeof codexPath === "string") this.codexPath = codexPath;
+    this.autoProjectMemory = this.app.loadLocalStorage("dendrite-auto-project-memory") === true;
     if (typeof endpoint === "string" && typeof externalModel === "string") {
       try { this.externalConfig = externalConnection(endpoint, externalModel); } catch { /* Invalid saved endpoint. */ }
     }
@@ -298,7 +300,8 @@ export default class Dendrite extends Plugin {
   private requestOptions() {
     return {
       ...(this.effort ? { effort: this.effort } : {}),
-      ...(this.provider.id === "codex" ? { permission: this.codexPermission } : {}),
+      ...(this.provider.id === "codex" ? { permission: this.codexPermission,
+        autoProjectMemory: this.autoProjectMemory && this.codexPermission === "workspace-write" } : {}),
     };
   }
 
@@ -470,9 +473,27 @@ export default class Dendrite extends Plugin {
     }
     if (!this.canSendBranch(branch)) return false;
     const provider = this.provider;
-    const sending = this.controller?.send(provider, preview.request.model, retry, branch, preview.request);
+    const controller = this.controller;
+    const project = controller?.chat.conversation.projectId;
+    const projectTitle = controller?.root.title.trim() || t("memoryProject");
+    let suggestion: string | undefined;
+    const sending = controller?.send(provider, preview.request.model, retry, branch, preview.request,
+      text => { suggestion = projectMemorySuggestion(text); });
     onStart?.();
     const turn = await sending;
+    if (suggestion && turn && controller === this.controller && controller && !this.unloaded && this.autoProjectMemory) {
+      try {
+        const entry = await this.memory?.appendProject(project, projectTitle, suggestion,
+          { branchId: branch.id, messageId: turn.assistant.id });
+        if (entry && !this.unloaded && controller === this.controller) {
+          if (controller.chat.conversation.projectId === project) controller.setProject(entry.id);
+          const saved = await controller.flush();
+          if (!this.unloaded) new Notice(saved ? t("projectMemorySaved") + " · " + entry.title : t("storageWrite"));
+        }
+      } catch {
+        if (!this.unloaded) new Notice(t("memoryFailed"));
+      }
+    }
     if (turn?.assistant.error === "auth" || turn?.assistant.error === "consent") {
       this.models = [];
       this.notify();
@@ -507,8 +528,14 @@ export default class Dendrite extends Plugin {
     }
   }
 
+  setAutoProjectMemory(enabled: boolean) {
+    this.app.saveLocalStorage("dendrite-auto-project-memory", enabled);
+    this.autoProjectMemory = enabled;
+    this.notify();
+  }
+
   refreshQuota() {
-    if (!this.unloaded) void this.quota.refresh(this.provider, navigator.onLine, !!this.auth?.account);
+    if (!this.unloaded) void this.quota.refresh(this.provider, navigator.onLine, this.provider.id === "codex" || !!this.auth?.account);
   }
 
   async askForDraft(purpose: "summary" | "concepts", data: Request["messages"], signal: AbortSignal, budget: number, branch: Branch) {
@@ -613,6 +640,8 @@ class HistorySettings extends PluginSettingTab {
       });
     new Setting(this.containerEl).setName(t("codexPath")).setDesc(t("codexPathHint"))
       .addText(input => input.setValue(codexPath).onChange(value => { codexPath = value; }));
+    new Setting(this.containerEl).setName(t("autoProjectMemory")).setDesc(t("autoProjectMemoryHint"))
+      .addToggle(toggle => toggle.setValue(this.plugin.autoProjectMemory).onChange(value => this.plugin.setAutoProjectMemory(value)));
     new Setting(this.containerEl).addButton(button => button.setButtonText(t("saveSettings"))
       .onClick(() => { void this.plugin.saveSettings(folder, concurrency, codexPath); }));
   }

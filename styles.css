@@ -318,6 +318,11 @@
   font-size: 15px;
   line-height: 1.5;
 }
+.dendrite-chat-documents { display: flex; flex-wrap: wrap; gap: 4px; max-height: 76px; overflow-y: auto; }
+.dendrite-chat-documents[hidden] { display: none; }
+.dendrite-chat-document { display: inline-flex; align-items: center; gap: 4px; min-width: 0; max-width: 100%; padding-inline: 8px 2px; background: var(--background-secondary); border-radius: 8px; font-size: 12px; color: var(--text-muted); }
+.dendrite-chat-document-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dendrite .dendrite-chat-document .dendrite-action { min-width: 24px; width: 24px; height: 24px; padding: 4px; }
 .dendrite-composer-actions { justify-content: space-between; gap: var(--d-space-1); }
 .dendrite-composer-group { gap: var(--d-space-1); flex-wrap: wrap; min-width: 0; }
 .dendrite button.dendrite-model-chip { flex-direction: row-reverse; max-width: min(210px, 35vw); }

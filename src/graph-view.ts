@@ -2,8 +2,6 @@ import { Component, ItemView, MarkdownRenderer, Notice, setIcon } from "obsidian
 import type { WorkspaceLeaf } from "obsidian";
 import { actionButton, MergeDialog, TextDialog } from "./branch-dialogs.ts";
 import { DocumentPicker, DocumentPreview } from "./document-picker.ts";
-import { documentLimit } from "./documents.ts";
-import { contextDocumentPath } from "./context-types.ts";
 import { makeAnchor } from "./domain.ts";
 import type { Branch, Camera, Message, Point } from "./domain.ts";
 import { runningBadge, updateRunTime } from "./generation-ui.ts";
@@ -337,8 +335,7 @@ export class GraphView extends ItemView {
     let offset = 0;
     for (const file of files.slice(0, 20)) {
       try {
-        if (file.size > documentLimit(file.name) || !contextDocumentPath(file.name)) throw new Error("Unsupported file");
-        const path = await documents.import(file.name, new Uint8Array(await file.arrayBuffer()));
+        const path = await documents.importFile(file);
         this.addDocumentCard(path, { x: position.x + offset, y: position.y + offset }, branch);
         offset += 26;
       } catch {

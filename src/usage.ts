@@ -34,6 +34,10 @@ export function usageEvents(chat: Chat): UsageEvent[] {
   return [...unique.values()].sort((a, b) => b.timestamp - a.timestamp || a.requestId.localeCompare(b.requestId));
 }
 
+export function dashboardUsage(chat: Chat) {
+  return usageEvents(chat).filter(event => event.provider !== "mock" && event.usage?.source !== "mock");
+}
+
 export type Totals = { requests: number; input?: number; output?: number; cached?: number; reasoning?: number };
 type Day = { date: string; totals: Record<Measurement, Totals> };
 
@@ -79,7 +83,7 @@ export function dailyUsage(events: UsageEvent[], now: number, days = 14, zone?: 
 
 export type QuotaWindow = {
   id: string; durationMs: number; remaining: number; total: number; resetsAt: number;
-  unit: "requests" | "tokens" | "credits";
+  unit: "requests" | "tokens" | "credits" | "percent";
 };
 export type QuotaSnapshot =
   | { state: "available"; source: "mock" | "reported"; updatedAt: number; windows: QuotaWindow[] }

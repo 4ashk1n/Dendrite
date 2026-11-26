@@ -1,4 +1,5 @@
 import { Component, MarkdownRenderer, setIcon } from "obsidian";
+import { ChatDocuments } from "./chat-documents.ts";
 import { ContextInspector } from "./context-view.ts";
 import type { ChatController } from "./controller.ts";
 import type { Branch, Point } from "./domain.ts";
@@ -17,6 +18,7 @@ export class GraphComposer {
   private readonly status: HTMLElement;
   private readonly provider: HTMLButtonElement;
   private readonly lifetime = new AbortController();
+  private readonly attachments?: ChatDocuments;
   private shown = "";
   private isMarkdown = false;
   private renderer?: Component;
@@ -34,6 +36,7 @@ export class GraphComposer {
     this.input = form.createEl("textarea", { attr: { rows: "2", placeholder: t("draft"), "aria-label": t("draft") } });
     const actions = form.createDiv("dendrite-node-composer-actions");
     if (!forks) {
+      this.attachments = new ChatDocuments(form, actions, plugin, controller, node.branch, this.lifetime.signal, () => this.update());
       iconButton(actions, "sliders-horizontal", t("contextInspector"), () =>
         plugin.showModal(new ContextInspector(plugin, node.branch)));
     }
@@ -86,7 +89,8 @@ export class GraphComposer {
       : source?.role === "assistant" && source.status !== "complete" ? t(source.error ?? source.status) : "";
     if (this.status.textContent !== status) this.status.setText(status);
     this.status.hidden = !status;
-    this.send.disabled = !busy && (!this.input.value.trim() || (this.forks
+    this.attachments?.update();
+    this.send.disabled = !busy && (!this.input.value.trim() || this.attachments?.busy || (this.forks
       ? !this.plugin.canSend || !this.controller.hasCapacity || this.branch.archived
       : !this.plugin.canSendBranch(this.branch)));
     const state = busy ? "stop" : "send";

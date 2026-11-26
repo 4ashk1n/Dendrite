@@ -30,3 +30,7 @@ Append concise dated decisions with rationale and consequences; never rewrite hi
 - 2026-11-26, document budget: fit linked document excerpts by their serialized token estimate, reserve room for conversation history, and expose partial inclusion in the inspector.
 
 - 2026-11-26, project memory: route explicit composer commands through the managed Markdown store so agent workspace files cannot be mistaken for project memory.
+
+- 2026-11-26, chat attachments: reuse Sources ingestion and canonical graph document links from both chat composers. Detach removes the branch link and preserves the node for reuse.
+- 2026-11-26, automatic project memory: an opt-in writable Codex turn uses an output schema for at most one proposal. Dendrite writes a bounded plain-text entry to managed memory only after the answer is persisted, with its message ID as provenance. No extra inference is needed. [Codex non-interactive mode](https://learn.chatgpt.com/docs/non-interactive-mode)
+- 2026-11-26, account quota: use the official Codex App Server's `account/rateLimits/read` and show percentages for valid windows of the main Codex bucket. Keep synthetic attempts in storage for tests and exclude them from the dashboard. [Codex App Server](https://learn.chatgpt.com/docs/app-server#6-rate-limits-chatgpt)

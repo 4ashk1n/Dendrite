@@ -223,3 +223,32 @@ test("cleans up a persisted in-flight auxiliary attempt after restart", async t 
   assert.equal((await store.load()).auxiliaryUsage?.[0].status, "interrupted");
   assert.equal(reopened.branches[0].turns.length, 0);
 });
+
+test("project memory is handed to the host only after a complete, persisted, writable Codex reply", async () => {
+  for (const [provider, permission, complete, expected] of [
+    ["codex", "workspace-write", true, true],
+    ["codex", "workspace-write", false, false],
+    ["codex", "read-only", true, false],
+    ["mock", "workspace-write", true, false],
+  ] as const) {
+    let stored = "";
+    const controller = new ChatController(newChat(), { save: async chat => { stored = JSON.stringify(chat); } });
+    controller.setDraft("Decide the release color.");
+    const request: Request = { requestId: randomUUID(), mode: "chat", model: "test", permission,
+      autoProjectMemory: true, messages: [{ role: "user", content: controller.root.draft }] };
+    const fixture = { id: provider, getModels: async () => [], dispose() {},
+      capabilities: () => ({ effort: false, modelSelection: false, quota: false }),
+      async *stream(): AsyncGenerator<StreamEvent> {
+        yield { type: "delta", text: "The decision is confirmed." };
+        yield { type: "project-memory", text: "The release color is amber." };
+        if (complete) yield { type: "complete" };
+      },
+    };
+    const captured: string[] = [];
+    await controller.send(fixture, request.model, undefined, controller.root, request, text => {
+      assert.equal(parseChat(stored).branches[0].turns[0].assistant.status, "complete");
+      captured.push(text);
+    });
+    assert.deepEqual(captured, expected ? ["The release color is amber."] : []);
+  }
+});

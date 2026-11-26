@@ -10,9 +10,9 @@ export class QuotaMonitor {
   constructor(private readonly changed: () => void, private readonly now = Date.now) {}
 
   async refresh(provider: Provider, online: boolean, authorized: boolean) {
-    const supported = provider.capabilities().quota && !!provider.getQuota;
-    const blocked = !supported ? "unsupported" : provider.id !== "mock" && !online ? "offline"
-      : provider.id !== "mock" && !authorized ? "unauthorized" : undefined;
+    const supported = provider.id !== "mock" && provider.capabilities().quota && !!provider.getQuota;
+    const blocked = !supported ? "unsupported" : !online ? "offline"
+      : !authorized ? "unauthorized" : undefined;
     const key = provider.id + ":" + (blocked ?? "available");
     if (this.key === key && this.now() < this.refreshAt) return;
     this.key = key;

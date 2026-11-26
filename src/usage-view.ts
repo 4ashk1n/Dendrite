@@ -2,7 +2,7 @@ import { Component, getLanguage } from "obsidian";
 import { usageSettings } from "./chatgpt.ts";
 import { t } from "./i18n.ts";
 import type Dendrite from "./main.ts";
-import { dailyUsage, measurements, quotaWindows, usageEvents } from "./usage.ts";
+import { dailyUsage, dashboardUsage, measurements, quotaWindows } from "./usage.ts";
 import type { QuotaSnapshot, Totals, UsageEvent } from "./usage.ts";
 
 const countLabels = { reported: "reported", estimated: "estimated", mock: "mockUsage", missing: "missing" } as const;
@@ -88,7 +88,7 @@ export class UsageBar extends Component {
     if (controller !== this.previousController || (controller?.usageVersion ?? 0) !== this.version) {
       this.previousController = controller;
       this.version = controller?.usageVersion ?? 0;
-      this.renderUsage(controller ? usageEvents(controller.chat) : []);
+      this.renderUsage(controller ? dashboardUsage(controller.chat) : []);
     }
   }
 
@@ -107,7 +107,7 @@ export class UsageBar extends Component {
     const { button, details } = this.quota;
     button.empty();
     details.empty();
-    const title = t(this.plugin.provider.id === "mock" ? "quotaMock" : "quotaBalance");
+    const title = t("quotaBalance");
     details.createEl("strong", { text: title });
     details.createEl("div");
     const labels: string[] = [];
@@ -125,7 +125,7 @@ export class UsageBar extends Component {
       const row = details.createDiv("dendrite-quota-window");
       row.createEl("strong", { text: period + " · " + display });
       if (percent === undefined) row.createDiv({ text: t("quotaStale") });
-      else row.createDiv({ text: window.remaining + " / " + window.total + " " + t(unitLabels[window.unit]) });
+      else if (window.unit !== "percent") row.createDiv({ text: window.remaining + " / " + window.total + " " + t(unitLabels[window.unit]) });
       row.createDiv({ text: t("quotaReset") + " · " + this.date(window.resetsAt) });
       row.createDiv({ text: t("quotaUpdated") + " · " + this.date(window.updatedAt) });
       row.createDiv({ text: t("quotaSource") + " · " + t(countLabels[window.source]) });
@@ -188,7 +188,7 @@ export class UsageBar extends Component {
     if (!context) return;
     context.scale(scale, scale);
     const colors = this.bar.win.getComputedStyle(this.bar);
-    const curves = (["reported", "estimated", "mock"] as const).map(key => ({
+    const curves = (["reported", "estimated"] as const).map(key => ({
       color: colors.getPropertyValue("--dendrite-usage-" + key).trim(),
       values: series.map(day => (day.totals[key].input ?? 0) + (day.totals[key].output ?? 0)),
     }));

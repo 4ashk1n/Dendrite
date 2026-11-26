@@ -1,0 +1,124 @@
+import { Notice } from "obsidian";
+import { contextDocumentPath, contextLimits, maxDocuments } from "./context-types.ts";
+import type { ChatController } from "./controller.ts";
+import { DocumentPicker } from "./document-picker.ts";
+import { documentAccept } from "./documents.ts";
+import type { Branch } from "./domain.ts";
+import { conversationGraph, GraphViewport, nodeHeight, nodeWidth } from "./graph.ts";
+import { t } from "./i18n.ts";
+import type Dendrite from "./main.ts";
+import { iconButton, menuButton } from "./ui.ts";
+
+export class ChatDocuments {
+  private readonly button: HTMLButtonElement;
+  private readonly chips: HTMLElement;
+  private rendered = "";
+  busy = false;
+
+  constructor(form: HTMLFormElement, actions: HTMLElement, private readonly plugin: Dendrite,
+    private readonly controller: ChatController, private readonly branch: Branch, signal: AbortSignal, changed: () => void) {
+    this.chips = form.createDiv("dendrite-chat-documents");
+    form.insertBefore(this.chips, actions.parentElement === form ? actions : actions.parentElement);
+    this.chips.hidden = true;
+    const input = form.createEl("input", { attr: { type: "file", multiple: "", accept: documentAccept } });
+    input.hidden = true;
+    const add = async (uploads: { name: string; load: () => Promise<string> }[]) => {
+      if (this.busy || !this.available()) return;
+      this.busy = true;
+      changed();
+      try {
+        for (const { name, load } of uploads) {
+          try {
+            if (!this.available()) break;
+            const known = this.controller.chat.ui.documents?.find(item => item.path === name);
+            if (known && this.branch.documents?.includes(known.id)) continue;
+            if ((this.branch.documents?.length ?? 0) >= contextLimits.pins ||
+              (!known && (this.controller.chat.ui.documents?.length ?? 0) >= maxDocuments)) {
+              new Notice(t("documentFailed") + " · " + name);
+              break;
+            }
+            const path = await load();
+            if (!this.available()) break;
+            const graph = conversationGraph(this.controller.chat);
+            const target = graph.nodes.find(node => node.id === this.branch.id);
+            if (!target) break;
+            const index = new GraphViewport(graph.nodes);
+            const x = Math.max(-1e9, target.x - nodeWidth - 42);
+            let y = Math.min(1e9 - 100 * (nodeHeight + 24), target.y);
+            for (let n = 0; n < 100 && index.query(x - 12, y - 12, x + nodeWidth + 12, y + nodeHeight + 12).length; n++) {
+              y += nodeHeight + 24;
+            }
+            const node = this.controller.addDocument(path, { x, y });
+            this.controller.setDocumentLink(this.branch, node.id, true);
+          } catch {
+            new Notice(t("documentFailed") + " · " + name);
+          }
+        }
+        if (!(await this.controller.flush()) && this.available()) new Notice(t("storageWrite"));
+      } finally {
+        this.busy = false;
+        if (!signal.aborted) changed();
+      }
+    };
+    const addFiles = (files: FileList | null) => {
+      const documents = plugin.documents;
+      if (!documents) return;
+      void add(Array.from(files ?? []).slice(0, 20).map(file => ({
+        name: file.name, load: () => documents.importFile(file),
+      })));
+    };
+    this.button = menuButton(actions, "paperclip", t("documentAttach"), () => [
+      { icon: "upload", label: t("documentImport"), description: t("documentChatImportHint"), run: () => input.click() },
+      { icon: "folder-open", label: t("documentPick"), description: t("documentChatPickHint"), run: () => {
+        const documents = plugin.documents;
+        if (!documents) return;
+        plugin.showModal(new DocumentPicker(plugin.app, documents, file => {
+          void add([{ name: file.path, load: () => documents.addFromVault(file.path) }]);
+        }));
+      } },
+    ], { signal });
+    input.addEventListener("change", () => { addFiles(input.files); input.value = ""; }, { signal });
+    form.addEventListener("dragover", event => {
+      if (event.dataTransfer?.types.includes("Files")) event.preventDefault();
+    }, { signal });
+    form.addEventListener("drop", event => {
+      const transfer = event.dataTransfer;
+      if (!transfer) return;
+      const path = transfer.getData("text/plain").trim();
+      const documents = plugin.documents;
+      if (transfer.files.length) {
+        event.preventDefault();
+        event.stopPropagation();
+        addFiles(transfer.files);
+      } else if (documents && contextDocumentPath(path) && plugin.app.vault.getFileByPath(path)) {
+        event.preventDefault();
+        event.stopPropagation();
+        void add([{ name: path, load: () => documents.addFromVault(path) }]);
+      }
+    }, { signal });
+  }
+
+  private available() {
+    return this.plugin.controller === this.controller && !!this.plugin.documents &&
+      this.controller.chat.branches.includes(this.branch) && !this.branch.archived;
+  }
+
+  update() {
+    const disabled = this.busy || !this.available();
+    this.button.disabled = disabled;
+    const links = new Set(this.branch.documents);
+    const documents = (this.controller.chat.ui.documents ?? []).filter(item => links.has(item.id));
+    const key = JSON.stringify([disabled, documents.map(({ id, path }) => [id, path])]);
+    if (key === this.rendered) return;
+    this.rendered = key;
+    this.chips.empty();
+    this.chips.hidden = !documents.length;
+    for (const { id, path } of documents) {
+      const name = path.split("/").at(-1) ?? path;
+      const chip = this.chips.createDiv({ cls: "dendrite-chat-document", attr: { title: path } });
+      chip.createSpan({ text: name, cls: "dendrite-chat-document-name" });
+      iconButton(chip, "x", t("documentDetach") + " · " + name, () =>
+        this.controller.setDocumentLink(this.branch, id, false)).disabled = disabled;
+    }
+  }
+}

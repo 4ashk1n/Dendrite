@@ -23,6 +23,14 @@ const strings = (value: unknown): string[] => Array.isArray(value)
 const isStatus = (value: unknown): value is KnowledgeStatus =>
   knowledgeStatuses.some(status => value === status);
 
+export function projectMemorySuggestion(value: unknown) {
+  if (typeof value !== "string") return;
+  const text = value.trim();
+  if (!text || text.length > 600 || /[\p{Cc}\p{Cf}<>]/u.test(text) || /\[\[|\]\(|https?:\/\//iu.test(text)
+    || /^(?:[#>]|[-*+] |`{3}|\d+\.\s)/u.test(text)) return;
+  return text;
+}
+
 export function projectMemoryCommand(draft: string): string | undefined {
   const text = draft.trim();
   const command = /^(?:(?:пожалуйста[,]?\s+)?(?:запиши|сохрани|добавь|запомни)\s+в\s+память\s+проекта|(?:please\s+)?(?:save|record|add)\s+to\s+(?:the\s+)?project\s+memory)(?=\s|[:,]|$)[\s:,]*/iu;
