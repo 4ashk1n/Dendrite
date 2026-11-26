@@ -765,3 +765,37 @@
 }
 
 .dendrite-document-preview { max-height: 60vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+.dendrite-tab-row { position: relative; flex: 0 0 auto; }
+.dendrite .dendrite-tab-row > .dendrite-stack-tab { padding-inline-end: 31px; }
+.dendrite .dendrite-tab-row > .dendrite-stack-tab[aria-current="page"] { background: var(--background-modifier-hover); }
+.dendrite .dendrite-tab-row > .dendrite-tab-close {
+  position: absolute; inset: 50% 2px auto auto; transform: translateY(-50%);
+  min-width: 25px; min-height: 25px; padding: 2px; opacity: 0;
+}
+.dendrite-tab-row:hover > .dendrite-tab-close, .dendrite-tab-row:focus-within > .dendrite-tab-close { opacity: 1; }
+.dendrite-chat-view.is-narrow .dendrite-tab-row .dendrite-stack-tab { padding-inline-end: 4px; padding-block-end: 22px; }
+.dendrite-chat-view.is-narrow .dendrite-tab-row > .dendrite-tab-close { inset: auto 50% 1px auto; transform: translateX(50%); }
+.dendrite .dendrite-graph-card > button.dendrite-graph-node.is-chat {
+  border-width: 2px;
+  font-size: 15px;
+  font-weight: 650;
+}
+.dendrite .dendrite-graph-card > button.dendrite-graph-node.is-chat strong { max-width: calc(100% - 70px); }
+.dendrite .dendrite-graph-card > button.dendrite-graph-node.is-draft { border-style: dashed; }
+.dendrite-graph-preview .markdown-rendered { pointer-events: none; line-height: 1.45; }
+.dendrite-graph-preview .markdown-rendered :is(p,pre,ul,ol,h1,h2,h3) { margin: 0 0 3px; font-size: inherit; }
+.dendrite-graph-preview :is(a,button,input) { pointer-events: none; }
+.dendrite-graph-preview { max-height: 44px; }
+.dendrite-search-row { display: grid; gap: 3px; min-width: 0; }
+.dendrite-search-heading { display: flex; gap: 8px; align-items: center; font-weight: 650; }
+.dendrite-search-title, .dendrite-search-excerpt { overflow: hidden; max-height: 2.8em; }
+.dendrite-search-row :is(p,pre,ul,ol) { margin: 0; }
+.dendrite-search-row small, .dendrite-search-excerpt { color: var(--text-muted); }
+.dendrite-context-group { padding: 8px 10px; }
+.dendrite-context-group > strong { font-size: 12px; color: var(--text-muted); }
+.dendrite-part-list > summary { padding: 9px 12px; cursor: pointer; color: var(--text-normal); }
+.dendrite-part-list { border: 1px solid var(--background-modifier-border); border-radius: 10px; }
+
+.dendrite-graph-node > strong .markdown-rendered p { margin: 0; overflow: hidden; text-overflow: ellipsis; }
+.dendrite-search-row small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

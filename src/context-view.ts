@@ -1,13 +1,14 @@
 import { Modal, setIcon, SuggestModal } from "obsidian";
 import { resolveHistory } from "./branches.ts";
 import { actionButton } from "./branch-dialogs.ts";
-import { codexInput, externalPayload } from "./additional-providers.ts";
+import { codexArgs, codexInput, externalPayload } from "./additional-providers.ts";
 import { responsesPayload } from "./chatgpt.ts";
 import { createSummary } from "./context.ts";
 import { contextLimits, defaultContext, modes } from "./context-types.ts";
 import type { ContextSettings, NotePin } from "./context-types.ts";
 import { validContext } from "./domain.ts";
 import type { Branch } from "./domain.ts";
+import { markdownLabel } from "./markdown.ts";
 import { t } from "./i18n.ts";
 import type Dendrite from "./main.ts";
 import type { ContextPreview } from "./main.ts";
@@ -106,6 +107,7 @@ class SummaryDialog extends Modal {
 
 export class ContextInspector extends Modal {
   private previewId = 0;
+  private partsOpen = false;
   private panel!: HTMLElement;
   private pins!: HTMLElement;
   private message!: HTMLElement;
@@ -116,7 +118,7 @@ export class ContextInspector extends Modal {
   onOpen() {
     const controller = this.plugin.controller!;
     const settings = this.branch.context ?? defaultContext;
-    this.setTitle(t("contextInspector") + " · " + this.branch.title);
+    this.setTitle(t("contextInspector") + " · " + markdownLabel(this.branch.title));
     this.modalEl.addClass("dendrite-inspector-modal");
     const cards = this.contentEl.createEl("fieldset", { cls: "dendrite-mode-field" });
     cards.createEl("legend", { text: t("contextMode") });
@@ -220,6 +222,8 @@ export class ContextInspector extends Modal {
   private async refresh() {
     if (this.closed) return;
     const id = ++this.previewId;
+    const sections = this.panel.querySelector<HTMLDetailsElement>(".dendrite-part-list");
+    if (sections) this.partsOpen = sections.open;
     this.panel.setText(t("planning"));
     try {
       const preview = await this.plugin.preview(this.branch);
@@ -243,11 +247,21 @@ export class ContextInspector extends Modal {
     meter.classList.toggle("is-overflow", plan.overflow);
     budget.createEl("small", { text: t("contextEstimateHint") });
     if (plan.overflow) budget.createEl("p", { text: t("contextOverflow"), cls: "dendrite-context-error" });
-    const list = this.panel.createEl("section", { cls: "dendrite-part-list" });
-    list.createEl("h3", { text: t("parts") });
+    const list = this.panel.createEl("details", { cls: "dendrite-part-list" });
+    list.open = this.partsOpen;
+    list.createEl("summary").createSpan({ text: t("parts") + " · " + plan.parts.filter(item => item.reason === "included").length
+      + " / " + plan.parts.length });
+    const groups = new Map<string, HTMLElement>();
     const names = new Map(this.plugin.controller?.chat.branches.map(branch => [branch.id, branch.title]));
     for (const item of plan.parts) {
-      const row = list.createDiv("dendrite-context-part");
+      const key = item.kind === "history" || item.kind === "merge" ? "history" : item.required ? "prompt" : "documents";
+      let group = groups.get(key);
+      if (!group) {
+        group = list.createDiv("dendrite-context-group");
+        group.createEl("strong", { text: t(key) });
+        groups.set(key, group);
+      }
+      const row = group.createDiv("dendrite-context-part");
       const details = row.createEl("details");
       const label = item.label ? " · " + (names.get(item.label) ?? item.label) : "";
       const heading = details.createEl("summary");
@@ -268,7 +282,7 @@ export class ContextInspector extends Modal {
     }
     const payload = this.panel.createEl("details", { cls: "dendrite-payload-section" });
     payload.createEl("summary", { text: t("clientPayload") + " · " + request.model });
-    const wire = provider === "chatgpt" ? responsesPayload(request) : provider === "codex" ? codexInput(request)
+    const wire = provider === "chatgpt" ? responsesPayload(request) : provider === "codex" ? { args: codexArgs(request), input: codexInput(request) }
       : provider === "external" ? externalPayload(request) : request;
     payload.createEl("pre", { text: typeof wire === "string" ? wire : JSON.stringify(wire, null, 2), cls: "dendrite-context-payload" });
     const footer = this.panel.createDiv("dendrite-inspector-actions");

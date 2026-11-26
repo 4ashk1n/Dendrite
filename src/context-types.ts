@@ -28,7 +28,7 @@ export function inside(path: string, folder: string): boolean {
   return scopedPath(path) && scopedPath(folder) && path.startsWith(folder + "/");
 }
 
-const documentExtensions = /\.(?:md|txt|csv|tsv|json|ya?ml|xml|log)$/iu;
+const documentExtensions = /\.(?:md|txt|csv|tsv|json|ya?ml|xml|log|pdf|docx)$/iu;
 export const contextDocumentPath = (path: string) => scopedPath(path) && documentExtensions.test(path);
 export const maxDocuments = 80;
 export const documentSourceId = (id: string) => "document:" + id;

@@ -30,7 +30,7 @@ export type Turn = {
 export type Message = Turn["user"] | Turn["assistant"];
 export type Anchor = { messageId: string; revision: 1; start: number; end: number; quote: string };
 export type Merge = {
-  id: string; sourceBranchId: string; sourceTitle: string; anchor: Anchor; snapshot: string; afterTurns: number; detached?: boolean; mode?: "path";
+  id: string; sourceBranchId: string; sourceTitle: string; anchor: Anchor; snapshot: string; afterTurns: number; detached?: boolean; mode?: "path"; nextTurn?: boolean;
 };
 export type Branch = {
   id: string;
@@ -243,6 +243,7 @@ export function parseChat(raw: string): Chat {
       const merge = record(candidate);
       const from = typeof merge.sourceBranchId === "string" ? byId.get(merge.sourceBranchId) : undefined;
       if (!addId(merge.id) || !from || from === branch || typeof merge.sourceTitle !== "string"
+        || (merge.nextTurn !== undefined && typeof merge.nextTurn !== "boolean")
         || (merge.mode !== undefined && merge.mode !== "path")
         || (merge.detached !== undefined && typeof merge.detached !== "boolean")
         || typeof merge.snapshot !== "string" || !merge.snapshot.trim()

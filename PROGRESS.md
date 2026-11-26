@@ -40,3 +40,9 @@ Earlier host checks covered knowledge undo, scoped reads, exact dispatch, native
 - Sources is a local subfolder under the history directory. Text files are selectable or droppable as movable nodes. Explicit document edges attach bounded text excerpts to one chat through the existing planner. Removing a node preserves the source file.
 - Chat cards share a branch hue, prompts are lighter, and replies share a contour with their prompts. Existing viewport filtering and minimap remain in use.
 - Checks on 2026-11-26: typecheck, lint, 42 tests, build. Isolated Obsidian verified drag and drop from the file explorer and file payloads, attach and detach, exact context, reload and both themes. Screenshots are in dist/documents-preview/.
+
+## Workspace refinement
+
+- Message pairs now drag together. Branch headers translate their whole section in the live preview. Graph merges create a next-turn draft and retarget the edge to the saved question. Node previews and branch search render bounded Markdown. Tabs retain chronological order and can be closed. The inspector groups context parts in a collapsed section.
+- Model preferences persist per provider. Codex uses its local catalog for models and reasoning options, with read-only and Agent workspace write modes. ChatGPT transmits effort where the model supports it. PDF text extraction uses a local helper. DOCX reads bounded document.xml.
+- Checks on 2026-11-26: typecheck, lint, 44 tests, build. Obsidian verified live pair/branch drags, merge, PDF/DOCX payload, Markdown, rename, tabs and inspector. Codex returned its real model catalog without running inference. Mock handled the test response. Screenshots are in dist/refinement-preview/.

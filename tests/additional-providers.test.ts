@@ -1,6 +1,7 @@
+import { responsesPayload } from "../src/chatgpt.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { codexInput, ExternalProvider, externalConnection, externalPayload } from "../src/additional-providers.ts";
+import { codexArgs, codexInput, ExternalProvider, externalConnection, externalPayload } from "../src/additional-providers.ts";
 import type { Request, StreamEvent } from "../src/provider.ts";
 
 const request: Request = { requestId: "test", model: "test-agent", mode: "chat", instructions: "system",
@@ -26,4 +27,14 @@ test("Codex input contains only selected messages and indicates allowed local wr
   assert.ok(codexInput(request).includes("selected context"));
   assert.ok(codexInput(request).includes("Agent workspace"));
   assert.ok(codexInput({ ...request, purpose: "rewrite" }).includes("read-only"));
+});
+
+test("model, effort and read-only settings are reflected in the provider requests", () => {
+  const selected = { ...request, model: "gpt-6.2-sol", effort: "high", permission: "read-only" } as const;
+  const args = codexArgs(selected);
+  assert.equal(args[args.indexOf("--sandbox") + 1], "read-only");
+  assert.equal(args[args.indexOf("--model") + 1], "gpt-6.2-sol");
+  assert.ok(args.includes("model_reasoning_effort=high"));
+  assert.ok(codexArgs({ ...selected, permission: "workspace-write", purpose: "rewrite" }).includes("read-only"));
+  assert.deepEqual(responsesPayload(selected).reasoning, { effort: "high" });
 });

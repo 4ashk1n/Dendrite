@@ -130,7 +130,8 @@ export class Transcript extends Component {
         checked: model === item.id, disabled: providerBusy, run: () => this.plugin.selectModel(item.id) }))
       : [{ icon: "cpu", label: this.plugin.providerName(), description: t(provider.id === "mock" ? "mockHint" : "auth"),
         disabled: true, run: () => {} }];
-    actions.push({ icon: "brain", label: t("reasoningLevel"), description: t("reasoningUnavailable"), disabled: true, run: () => {} });
+    actions.push({ icon: "settings-2", label: t("modelSettings"), description: t("modelSettingsHint"),
+      run: () => this.plugin.showModelSettings() });
     return actions;
   }
 

@@ -3,14 +3,16 @@ import { extname, join } from "node:path";
 import { contextDocumentPath, contextLimits, documentSourceId, inside } from "./context-types.ts";
 import type { ContextSettings } from "./context-types.ts";
 import type { ContextSource } from "./context.ts";
+import { binaryExtensions, docxText, pdfText } from "./document-extract.ts";
 import { record } from "./domain.ts";
 import type { ContextDocument } from "./domain.ts";
 import type { ChatStore } from "./storage.ts";
 
-export const documentImportLimit = 1_048_576;
+export const documentLimit = (path: string) => binaryExtensions.test(path) ? 16_777_216 : 1_048_576;
 
 export class ContextDocuments {
   readonly folder: string;
+  private readonly extracted = new Map<string, { stamp: string; text: Promise<string> }>();
 
   constructor(private readonly base: string, folder: string, private readonly store: ChatStore) {
     this.folder = folder + "/Sources";
@@ -25,16 +27,18 @@ export class ContextDocuments {
       await this.checkedPath(path);
       return path;
     }
-    const content = await this.read(path, documentImportLimit);
+    const content = await this.read(path, documentLimit(path));
     return this.import(path.split("/").at(-1)!, content);
   }
 
   async import(name: string, bytes: Uint8Array) {
     const extension = extname(name);
     if (name.includes("/") || !extension || !contextDocumentPath("file" + extension)
-      || bytes.byteLength > documentImportLimit) throw new Error("Unsupported context file");
-    const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
-    if (text.includes("\0")) throw new Error("Expected text file");
+      || bytes.byteLength > documentLimit(name)) throw new Error("Unsupported context file");
+    if (extension.toLowerCase() === ".docx") docxText(bytes);
+    else if (extension.toLowerCase() === ".pdf") {
+      if (!Buffer.from(bytes.subarray(0, 1_024)).includes("%PDF-")) throw new Error("Invalid PDF");
+    } else if (new TextDecoder("utf-8", { fatal: true }).decode(bytes).includes("\0")) throw new Error("Expected text file");
     const base = name.slice(0, -extension.length).replace(/[<>:"|?*\\]/gu, "_").trim().slice(0, 100);
     const stem = base && !/^(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|$)/iu.test(base) ? base : "document";
     const directory = await this.ensure();
@@ -61,6 +65,15 @@ export class ContextDocuments {
       list.push(source);
       if (!reads || excluded.has(source.id) || !this.accepts(document.path)) continue;
       try {
+        const path = document.path;
+        if (binaryExtensions.test(path)) {
+          const full = await this.checkedPath(path);
+          const content = await this.extract(path, full);
+          const bytes = Buffer.from(content);
+          if (content) source.text = new TextDecoder().decode(bytes.subarray(0, contextLimits.noteBytes), { stream: true })
+            + (bytes.length > contextLimits.noteBytes ? "\n\n[Document excerpt truncated]" : "");
+          continue;
+        }
         const buffer = await this.read(document.path, contextLimits.noteBytes, true);
         const isExcerpt = buffer.length > contextLimits.noteBytes;
         const text = new TextDecoder("utf-8", { fatal: true }).decode(buffer.subarray(0, contextLimits.noteBytes), { stream: isExcerpt }).trim();
@@ -70,6 +83,24 @@ export class ContextDocuments {
       }
     }
     return list;
+  }
+
+  private async extract(path: string, full: string): Promise<string> {
+    const info = await lstat(full);
+    if (info.size > documentLimit(path)) return "";
+    const stamp = info.mtimeMs + ":" + info.size;
+    const cached = this.extracted.get(path);
+    if (cached?.stamp === stamp) return cached.text;
+    const text = /\.docx$/iu.test(path)
+      ? this.read(path, documentLimit(path)).then(docxText) : pdfText(full);
+    if (this.extracted.size >= 24) this.extracted.delete(this.extracted.keys().next().value!);
+    this.extracted.set(path, { stamp, text });
+    try {
+      return await text;
+    } catch (error) {
+      if (this.extracted.get(path)?.text === text) this.extracted.delete(path);
+      throw error;
+    }
   }
 
   private async checkedPath(path: string) {

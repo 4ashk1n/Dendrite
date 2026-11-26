@@ -2,15 +2,22 @@ import { setTimeout as delay } from "node:timers/promises";
 import type { ErrorCode, ProviderId, Usage } from "./domain.ts";
 import type { QuotaSnapshot, UsagePurpose } from "./usage.ts";
 
+export const effortLevels = ["none", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
+export type Effort = typeof effortLevels[number];
+export const isEffort = (value: unknown): value is Effort => effortLevels.some(effort => effort === value);
+export type CodexPermission = "read-only" | "workspace-write";
+
 export type Request = {
   requestId: string;
   model: string;
+  effort?: Effort;
+  permission?: CodexPermission;
   mode: "chat";
   instructions?: string;
   purpose?: Exclude<UsagePurpose, "chat">;
   messages: { role: "user" | "assistant"; content: string }[];
 };
-export type Model = { id: string; label: string };
+export type Model = { id: string; label: string; efforts?: Effort[] };
 export type StreamEvent =
   | { type: "delta"; text: string }
   | { type: "usage"; usage: Usage }

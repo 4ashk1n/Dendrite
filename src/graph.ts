@@ -67,9 +67,9 @@ export function graphProjection(chat: Chat) {
   return { nodes, edges, groups: [...groupsByLabel.values()] };
 }
 
-export type ConversationChatNode = GraphNode & { id: string; message?: Message; document?: undefined };
+export type ConversationChatNode = GraphNode & { id: string; message?: Message; mateId?: string; draft?: boolean; document?: undefined };
 export type ConversationNode = ConversationChatNode | (Point & {
-  id: string; width: number; height: number; document: ContextDocument; branch?: undefined; message?: undefined; group?: undefined;
+  id: string; width: number; height: number; document: ContextDocument; branch?: undefined; message?: undefined; mateId?: undefined; draft?: undefined; group?: undefined;
 });
 export const branchPalette = [
   ["--color-purple", "#8658c8"], ["--color-cyan", "#0395a5"],
@@ -117,6 +117,9 @@ export class GraphViewport {
   }
 }
 
+export const draftNodeId = (branchId: string) => "draft-" + branchId;
+export const pairGap = 100;
+
 export function conversationGraph(chat: Chat, showArchived = false) {
   const base = graphProjection(chat);
   const nodes: ConversationNode[] = [];
@@ -140,21 +143,31 @@ export function conversationGraph(chat: Chat, showArchived = false) {
     const saved = chat.ui.nodes[branch.id];
     const lane = Math.max(nextLane, branch.parentId ? (columns.get(branch.parentId) ?? 0) + 320 : 0);
     nextLane = lane + 320;
-    const header = { ...node, id: branch.id, x: saved?.x ?? lane, y: saved?.y ?? anchor?.y ?? 0 };
-    columns.set(branch.id, header.x);
+    const defaultY = anchor?.y ?? 0;
+    const header = { ...node, id: branch.id, x: saved?.x ?? lane, y: saved?.y ?? defaultY };
+    columns.set(branch.id, lane);
     const section: ConversationChatNode[] = [header];
     let previous = branch.id;
     for (const [turnIndex, turn] of branch.turns.entries()) {
+      const savedUser = chat.ui.messageNodes?.[turn.user.id];
+      const savedReply = chat.ui.messageNodes?.[turn.assistant.id];
+      const top = savedUser ?? (savedReply && { x: savedReply.x, y: savedReply.y - pairGap })
+        ?? { x: header.x, y: header.y + 130 + turnIndex * 232 };
       for (const message of [turn.user, turn.assistant]) {
-        const point = chat.ui.messageNodes?.[message.id] ?? { x: header.x,
-          y: header.y + 130 + turnIndex * 232 + (message.role === "assistant" ? 100 : 0) };
-        section.push({ ...header, ...point, id: message.id, message });
-        points.set(message.id, point);
+        const reply = message.role === "assistant";
+        const point = { x: top.x, y: top.y + (reply ? pairGap : 0) };
+        section.push({ ...header, ...point, id: message.id, message, mateId: reply ? turn.user.id : turn.assistant.id });
+        points.set(message.id, { x: lane, y: defaultY + 130 + turnIndex * 232 + (reply ? pairGap : 0) });
         edges.push({ id: "next-" + message.id, from: previous, to: message.id, kind: message.role === "assistant" ? "reply" : "message" });
         previous = message.id;
       }
     }
     if (!showArchived && (branch.archived || (branch.id === chat.conversation.rootBranchId && chat.ui.hideRootOnGraph))) continue;
+    if (branch.merges.some(merge => merge.nextTurn && merge.afterTurns === branch.turns.length)) {
+      const id = draftNodeId(branch.id);
+      section.push({ ...header, id, draft: true, y: header.y + 130 + branch.turns.length * 232 });
+      edges.push({ id: "next-" + id, from: previous, to: id, kind: "message" });
+    }
     sections.set(branch.id, section);
     for (const item of section) nodes.push(item);
     if (branch.parentId && branch.anchor) edges.push({
@@ -162,7 +175,8 @@ export function conversationGraph(chat: Chat, showArchived = false) {
       kind: branch.forkKind === "revision" ? "revision" : "branch", detached: branch.detachedParent,
     });
     for (const merge of branch.merges) edges.push({
-      id: merge.id, from: merge.anchor.messageId, to: branch.id, kind: "merge", detached: merge.detached, path: merge.mode === "path",
+      id: merge.id, from: merge.anchor.messageId,
+      to: merge.nextTurn ? branch.turns[merge.afterTurns]?.user.id ?? draftNodeId(branch.id) : branch.id, kind: "merge", detached: merge.detached, path: merge.mode === "path",
     });
   }
   const documents = chat.ui.documents ?? [];

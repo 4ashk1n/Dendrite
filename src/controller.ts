@@ -134,6 +134,14 @@ export class ChatController {
     return this.flush();
   }
 
+  closeTab(branch: Branch) {
+    const tabs = this.chat.ui.activation.filter(id => id !== branch.id);
+    if (tabs.length === this.chat.ui.activation.length) return;
+    this.chat.ui.activation = tabs.length ? tabs : [this.root.id];
+    this.scheduleSave();
+    this.notify();
+  }
+
   fork(parent: Branch, messageId: string, options?: Parameters<typeof forkBranch>[3]) {
     if (this.disposed) throw new Error("Chat controller closed");
     const branch = forkBranch(this.chat, parent, messageId, options);
@@ -166,8 +174,8 @@ export class ChatController {
     if (!archived) this.activate(branch);
   }
 
-  merge(target: Branch, source: Branch, messageId: string, snapshot: string, mode?: "path") {
-    const merge = mergeSnapshot(this.chat, target, source, messageId, snapshot, mode);
+  merge(target: Branch, source: Branch, messageId: string, snapshot: string, mode?: "path", nextTurn = false) {
+    const merge = mergeSnapshot(this.chat, target, source, messageId, snapshot, mode, nextTurn);
     this.graphChanged();
     return merge;
   }
@@ -254,6 +262,13 @@ export class ChatController {
       }
     }
     if (changed) this.graphChanged();
+  }
+
+  moveGraph(branch: Branch | undefined, position: NodeLayout | undefined, messages: Record<string, Point>) {
+    if (this.disposed) return;
+    if (branch && position) this.chat.ui.nodes[branch.id] = position;
+    Object.assign(this.chat.ui.messageNodes ??= {}, messages);
+    this.graphChanged();
   }
 
   setMessageNode(id: string, position: Point) {

@@ -9,7 +9,7 @@ import { forkBranch, lineage, mergeSnapshot, resolveMessages, visiblePages } fro
 import { ChatController } from "../src/controller.ts";
 import { makeAnchor, newChat, parseChat } from "../src/domain.ts";
 import type { Branch, Turn } from "../src/domain.ts";
-import { canvasProjection, conversationGraph, graphProjection, GraphViewport } from "../src/graph.ts";
+import { canvasProjection, conversationGraph, draftNodeId, graphProjection, pairGap, GraphViewport } from "../src/graph.ts";
 import { MockProvider } from "../src/provider.ts";
 import type { Request, StreamEvent } from "../src/provider.ts";
 import { ChatStore } from "../src/storage.ts";
@@ -296,5 +296,27 @@ test("moving either message node and removing a section persist without changing
   controller.archive(branch, true);
   assert.equal(conversationGraph(chat).nodes.length, 0);
   assert.equal(conversationGraph(chat, true).nodes.length, 6);
+  await controller.dispose();
+});
+
+test("a paired turn is normalized and the merge draft becomes the next prompt on send", async () => {
+  const controller = new ChatController(newChat(), { save: async () => {} });
+  const root = controller.root;
+  const base = addTurn(root, "root prompt", "root reply");
+  const left = controller.fork(root, base.assistant.id);
+  const right = controller.fork(root, base.assistant.id);
+  const pair = addTurn(left, "details", "useful findings");
+  controller.setMessageNode(pair.user.id, { x: 32, y: 70 });
+  controller.setMessageNode(pair.assistant.id, { x: 120, y: 50 });
+  const merge = controller.merge(right, left, pair.assistant.id, pair.assistant.content, "path", true);
+  const first = conversationGraph(parseChat(JSON.stringify(controller.chat)));
+  const question = first.nodes.find(node => node.id === pair.user.id)!;
+  const answer = first.nodes.find(node => node.id === pair.assistant.id)!;
+  assert.equal(question.x, answer.x);
+  assert.equal(answer.y - question.y, pairGap);
+  assert.equal(first.edges.find(edge => edge.id === merge.id)?.to, draftNodeId(right.id));
+  assert.ok(resolveMessages(controller.chat, right).some(message => message.content === "useful findings"));
+  const next = addTurn(right, "next prompt", "answer");
+  assert.equal(conversationGraph(controller.chat).edges.find(edge => edge.id === merge.id)?.to, next.user.id);
   await controller.dispose();
 });

@@ -1,7 +1,9 @@
-import { Modal, Notice, SuggestModal } from "obsidian";
+import { Component, MarkdownRenderer, Modal, Notice, SuggestModal, setIcon } from "obsidian";
 import type { App } from "obsidian";
 import type { Branch, Message } from "./domain.ts";
 import type { ChatController } from "./controller.ts";
+import { lineage } from "./branches.ts";
+import { safeMarkdown } from "./markdown.ts";
 import { t } from "./i18n.ts";
 import { labelAction } from "./ui.ts";
 
@@ -13,23 +15,41 @@ export function actionButton(container: HTMLElement, text: string, action: () =>
 }
 
 export class BranchSearch extends SuggestModal<Branch> {
+  private renderer?: Component;
   constructor(app: App, private readonly controller: ChatController, private readonly choose: (branch: Branch) => void) {
     super(app);
     this.setPlaceholder(t("searchBranches"));
   }
 
   getSuggestions(query: string) {
+    this.renderer?.unload();
+    this.renderer = new Component();
+    this.renderer.load();
     const term = query.trim().toLocaleLowerCase();
-    return this.controller.chat.branches.filter(branch =>
-      branch.title.toLocaleLowerCase().includes(term) || branch.anchor?.quote.toLocaleLowerCase().includes(term));
+    return this.controller.chat.branches.filter(branch => [branch.title, branch.anchor?.quote, branch.turns.at(-1)?.user.content]
+      .some(value => value?.toLocaleLowerCase().includes(term))).slice(0, 25);
   }
 
   renderSuggestion(branch: Branch, el: HTMLElement) {
-    el.createDiv({ text: branch.title + (branch.archived ? " · " + t("archived") : "") });
-    if (branch.anchor?.quote) el.createEl("small", { text: branch.anchor.quote.slice(0, 120) });
+    const row = el.createDiv("dendrite-search-row");
+    const header = row.createDiv("dendrite-search-heading");
+    setIcon(header.createSpan("dendrite-icon"), branch.parentId ? "git-branch" : "message-square");
+    const title = header.createDiv("dendrite-search-title");
+    const summary = branch.turns.at(-1)?.user.content || branch.anchor?.quote || "";
+    const path = lineage(this.controller.chat, branch).slice(0, -1);
+    row.createEl("small", { text: (path.length ? path.map(item => item.title).join(" › ") : t("searchRoot"))
+      + (branch.archived ? " · " + t("archived") : "") });
+    const render = (text: string, target: HTMLElement) => {
+      if (!this.renderer) target.setText(text);
+      else void MarkdownRenderer.render(this.app, safeMarkdown(text), target, "", this.renderer)
+        .catch(() => target.setText(text));
+    };
+    render(branch.title, title);
+    if (summary && summary.trim() !== branch.title) render(summary.slice(0, 280), row.createDiv("dendrite-search-excerpt"));
   }
 
   onChooseSuggestion(branch: Branch) { this.choose(branch); }
+  onClose() { this.renderer?.unload(); this.renderer = undefined; super.onClose(); }
 }
 
 export class TextDialog extends Modal {

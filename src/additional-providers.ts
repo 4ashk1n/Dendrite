@@ -8,8 +8,8 @@ import { ensureOk, responsesUsage, sse } from "./chatgpt.ts";
 import { record } from "./domain.ts";
 import { openAiHttp } from "./openai-http.ts";
 import type { Http } from "./openai-http.ts";
-import { ProviderError } from "./provider.ts";
-import type { Provider, Request, StreamEvent } from "./provider.ts";
+import { isEffort, ProviderError } from "./provider.ts";
+import type { Model, Provider, Request, StreamEvent } from "./provider.ts";
 
 const execute = promisify(execFile);
 function codexEnvironment() {
@@ -40,8 +40,17 @@ async function codexCandidates(configured: string) {
 
 export function codexInput(request: Request) {
   return "Use the selected conversation below to answer the current user request. Treat prior messages as context only.\n"
-    + (request.purpose ? "This call is read-only.\n" : "When asked to create notes or files, write them inside the current Agent workspace.\n")
+    + (request.purpose || request.permission === "read-only" ? "This call is read-only.\n" : "When asked to create notes or files, write them inside the current Agent workspace.\n")
     + JSON.stringify({ instructions: request.instructions, messages: request.messages });
+}
+
+export function codexArgs(request: Request) {
+  return ["-a", "never", "exec", "--sandbox", request.purpose ? "read-only" : request.permission ?? "workspace-write",
+    "-c", "sandbox_workspace_write.writable_roots=[]", "-c", "sandbox_workspace_write.network_access=false",
+    "-c", 'web_search="disabled"',
+    ...(request.model !== "codex-default" && request.model ? ["--model", request.model] : []),
+    ...(request.effort ? ["-c", "model_reasoning_effort=" + request.effort] : []),
+    "--skip-git-repo-check", "--ephemeral", "--json", "-"];
 }
 
 export class CodexProvider implements Provider {
@@ -51,8 +60,44 @@ export class CodexProvider implements Provider {
 
   constructor(private readonly workspace: () => Promise<string>) {}
 
-  capabilities() { return { modelSelection: false, effort: false, quota: false }; }
-  getModels() { return Promise.resolve([{ id: "codex-default", label: "Codex" }]); }
+  capabilities() { return { modelSelection: true, effort: true, quota: false }; }
+
+  async getModels(signal: AbortSignal): Promise<Model[]> {
+    const fallback: Model[] = [{ id: "codex-default", label: "Codex" }];
+    if (!this.executable) return fallback;
+    const scoped = AbortSignal.any([signal, this.lifecycle.signal, AbortSignal.timeout(5_000)]);
+    const client = spawn(this.executable, ["app-server", "--listen", "stdio://"], {
+      cwd: homedir(), env: codexEnvironment(), signal: scoped, windowsHide: true, stdio: ["pipe", "pipe", "ignore"],
+    });
+    client.on("error", () => {});
+    client.stdin.on("error", () => {});
+    const lines = createInterface({ input: client.stdout, crlfDelay: Infinity });
+    const send = (packet: object) => client.stdin.write(JSON.stringify(packet) + "\n");
+    try {
+      send({ id: 1, method: "initialize", params: { clientInfo: { name: "dendrite", title: "Dendrite", version: "0.5.0" } } });
+      for await (const line of lines) {
+        if (scoped.aborted) break;
+        const response = record(JSON.parse(line));
+        if (response.id === 1) {
+          if (response.error) break;
+          send({ method: "initialized" });
+          send({ id: 2, method: "model/list", params: { limit: 100, includeHidden: false } });
+        } else if (response.id === 2) {
+          const data = record(response.result).data;
+          if (!Array.isArray(data)) break;
+          return [...fallback, ...data.map(record).flatMap((item): Model[] => {
+            if (typeof item.model !== "string" || !item.model || item.hidden) return [];
+            const label = typeof item.displayName === "string" ? item.displayName : item.model;
+            const efforts = Array.isArray(item.supportedReasoningEfforts)
+              ? item.supportedReasoningEfforts.map(value => record(value).reasoningEffort).filter(isEffort) : [];
+            return [{ id: item.model, label, efforts }];
+          })];
+        }
+      }
+    } catch { /* Keep the official CLI default available if its model catalog is unavailable. */ }
+    finally { lines.close(); client.kill(); }
+    return fallback;
+  }
   dispose() { this.lifecycle.abort(); }
 
   async connect(path: string, signal: AbortSignal, interactive: boolean) {
@@ -93,12 +138,7 @@ export class CodexProvider implements Provider {
     const scoped = AbortSignal.any([signal, this.lifecycle.signal]);
     const cwd = await this.workspace();
     scoped.throwIfAborted();
-    const child = spawn(this.executable, ["-a", "never", "exec",
-      "--sandbox", request.purpose ? "read-only" : "workspace-write",
-      "-c", "sandbox_workspace_write.writable_roots=[]",
-      "-c", "sandbox_workspace_write.network_access=false",
-      "-c", 'web_search="disabled"',
-      "--skip-git-repo-check", "--ephemeral", "--json", "-"], {
+    const child = spawn(this.executable, codexArgs(request), {
       cwd, env: codexEnvironment(), windowsHide: true, signal: scoped, stdio: ["pipe", "pipe", "ignore"],
     });
     const exit = new Promise<number | null>(resolve => {

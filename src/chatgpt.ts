@@ -1,5 +1,5 @@
 import { record, validUsage } from "./domain.ts";
-import { ProviderError } from "./provider.ts";
+import { isEffort, ProviderError } from "./provider.ts";
 import type { Model, Provider, Request, StreamEvent } from "./provider.ts";
 import { openAiHttp } from "./openai-http.ts";
 import type { Http } from "./openai-http.ts";
@@ -9,6 +9,7 @@ export const usageSettings = "https://chatgpt.com/settings/usage";
 
 export function responsesPayload(request: Request) {
   return { model: request.model, ...(request.instructions ? { instructions: request.instructions } : {}),
+    ...(request.effort ? { reasoning: { effort: request.effort } } : {}),
     input: request.messages, store: false, stream: true };
 }
 
@@ -72,7 +73,7 @@ export class ChatGptProvider implements Provider {
     private readonly http: Http = openAiHttp,
   ) {}
 
-  capabilities() { return { modelSelection: true, effort: false, quota: false }; }
+  capabilities() { return { modelSelection: true, effort: true, quota: false }; }
   dispose() { this.lifecycle.abort(); }
 
   private async fetch(path: string, signal: AbortSignal, body?: string) {
@@ -90,9 +91,11 @@ export class ChatGptProvider implements Provider {
   async getModels(signal: AbortSignal): Promise<Model[]> {
     const { models } = record(await (await this.fetch("/models", signal)).json());
     const catalog = Array.isArray(models) ? models.map(record) : [];
-    const visible = catalog.flatMap(({ visibility, slug, display_name }) =>
+    const visible = catalog.flatMap(({ visibility, slug, display_name, supported_reasoning_efforts }): Model[] =>
       visibility === "list" && typeof slug === "string" && slug && typeof display_name === "string"
-        ? [{ id: slug, label: display_name }] : []);
+        ? [{ id: slug, label: display_name, ...(Array.isArray(supported_reasoning_efforts)
+          ? { efforts: supported_reasoning_efforts.filter(isEffort) } : /^gpt-6\.(?:1-sol|2-(?:sol|astra))(?:$|-)/u.test(slug)
+            ? { efforts: ["low", "medium", "high"] } : {}) }] : []);
     if (!visible.length) throw new ProviderError("provider");
     return visible;
   }

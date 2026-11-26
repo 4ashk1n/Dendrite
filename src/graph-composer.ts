@@ -37,6 +37,7 @@ export class GraphComposer {
       iconButton(actions, "sliders-horizontal", t("contextInspector"), () =>
         plugin.showModal(new ContextInspector(plugin, node.branch)));
     }
+    iconButton(actions, "settings-2", t("modelSettings"), () => plugin.showModelSettings());
     this.provider = menuButton(actions, "chevron-down", plugin.providerName(), () => [
       { icon: "terminal", label: "Codex", description: t("codexHint"), checked: plugin.provider.id === "codex",
         disabled: plugin.providerBusy || !!plugin.connection, run: () => { void plugin.connectCodex(); } },

@@ -11,8 +11,8 @@ import type { Anchor, Branch, Turn } from "./domain.ts";
 import { t } from "./i18n.ts";
 import { ChatGptProvider, usageSettings } from "./chatgpt.ts";
 import { ChatGptAuth } from "./oauth.ts";
-import { MockProvider, ProviderError } from "./provider.ts";
-import type { Model, Provider } from "./provider.ts";
+import { isEffort, MockProvider, ProviderError } from "./provider.ts";
+import type { CodexPermission, Effort, Model, Provider } from "./provider.ts";
 import { ChatStore, folderParts } from "./storage.ts";
 import { ChatView, viewType } from "./view.ts";
 import { GraphView, graphViewType } from "./graph-view.ts";
@@ -58,6 +58,8 @@ export default class Dendrite extends Plugin {
   auth!: ChatGptAuth;
   models: Model[] = [];
   model = "";
+  effort?: Effort;
+  codexPermission: CodexPermission = "workspace-write";
   connection?: AbortController;
   liveSelected = false;
   private readonly listeners = new Set<() => void>();
@@ -242,8 +244,38 @@ export default class Dendrite extends Plugin {
 
   selectModel(id: string) {
     if (this.providerBusy || !this.models.some(model => model.id === id)) return;
-    this.model = id;
+    this.setModelOptions(id, undefined, this.codexPermission);
+  }
+
+  showModelSettings() {
+    this.showModal(new ModelSettingsDialog(this.app, this));
+  }
+
+  setModelOptions(model: string, effort: Effort | undefined, permission: CodexPermission) {
+    if (this.providerBusy || this.connection) return;
+    const selected = this.models.find(item => item.id === model);
+    if (selected) this.model = model;
+    this.effort = effort && selected?.efforts?.includes(effort) ? effort : undefined;
+    if (this.provider.id === "codex") this.codexPermission = permission;
+    this.app.saveLocalStorage("dendrite-model-" + this.provider.id, {
+      model: this.model, effort: this.effort, permission: this.codexPermission,
+    });
     this.notify();
+  }
+
+  private loadModelOptions(provider: Provider) {
+    const saved = record(this.app.loadLocalStorage("dendrite-model-" + provider.id));
+    const model = this.models.find(item => item.id === saved.model) ?? this.models[0];
+    this.model = model?.id ?? "";
+    this.effort = isEffort(saved.effort) && model?.efforts?.includes(saved.effort) ? saved.effort : undefined;
+    if (provider.id === "codex") this.codexPermission = saved.permission === "read-only" ? "read-only" : "workspace-write";
+  }
+
+  private requestOptions() {
+    return {
+      ...(this.effort ? { effort: this.effort } : {}),
+      ...(this.provider.id === "codex" ? { permission: this.codexPermission } : {}),
+    };
   }
 
   openUsageSettings() {
@@ -271,7 +303,7 @@ export default class Dendrite extends Plugin {
     this.using = provider;
     this.liveSelected = provider === this.live;
     this.models = models;
-    this.model = models[0]?.id ?? "";
+    this.loadModelOptions(provider);
     if (remember) this.app.saveLocalStorage("dendrite-provider", provider.id);
     this.refreshQuota();
     this.notify();
@@ -326,7 +358,7 @@ export default class Dendrite extends Plugin {
       this.liveSelected = true;
       const signal = AbortSignal.any([operation.signal, AbortSignal.timeout(20_000)]);
       this.models = await this.live.getModels(signal);
-      this.model = this.models[0].id;
+      this.loadModelOptions(this.live);
     } catch (error) {
       if (!operation.signal.aborted) new Notice(t(error instanceof ProviderError ? error.code : "provider"));
     } finally {
@@ -340,6 +372,7 @@ export default class Dendrite extends Plugin {
     const operation = new AbortController();
     this.connection = operation;
     this.models = [];
+    this.effort = undefined;
     this.liveSelected = false;
     this.using = this.mock;
     this.app.saveLocalStorage("dendrite-provider", "mock");
@@ -365,7 +398,7 @@ export default class Dendrite extends Plugin {
     const linkedIds = new Set(branch.documents);
     const documents = (chat.ui.documents ?? []).filter(document => linkedIds.has(document.id));
     const documentVersions = documents.map(({ id, path }) => [id, path, this.app.vault.getFileByPath(path)?.stat]);
-    const revision = JSON.stringify([prompt, history, settings, branch.summary, projectId, provider, model, documentVersions]);
+    const revision = JSON.stringify([prompt, history, settings, branch.summary, projectId, provider, model, this.requestOptions(), documentVersions]);
     return { revision, history, prompt, settings, projectId, provider, model, documents };
   }
 
@@ -381,7 +414,7 @@ export default class Dendrite extends Plugin {
     const sources = [...files ?? [], ...memory?.filter(source => !supplied.has(source.label)) ?? []];
     const plan = buildContext({ prompt, history, settings, summary, quote, sources });
     return { branchId: branch.id, revision, provider, plan, request: {
-      requestId: randomUUID(), mode: "chat", model, messages: plan.messages, instructions: plan.instructions,
+      requestId: randomUUID(), mode: "chat", model, ...this.requestOptions(), messages: plan.messages, instructions: plan.instructions,
     } };
   }
 
@@ -553,6 +586,48 @@ class ExternalDialog extends Modal {
       void this.plugin.connectExternal(endpoint.value, model.value, key.value).then(connected => {
         if (connected) this.close();
       }).catch(() => status.setText(t("externalInvalid"))).finally(() => { submit.disabled = false; });
+    });
+  }
+}
+
+class ModelSettingsDialog extends Modal {
+  constructor(app: App, private readonly plugin: Dendrite) { super(app); }
+
+  onOpen() {
+    const plugin = this.plugin;
+    this.setTitle(t("modelSettings") + " · " + plugin.providerName());
+    const form = this.contentEl.createEl("form", { cls: "dendrite-dialog" });
+    const select = (key: "model" | "reasoningLevel" | "permissionMode") =>
+      form.createEl("label", { text: t(key) }).createEl("select");
+    const model = select("model");
+    const models = plugin.models.length ? plugin.models : [{ id: "", label: plugin.providerName() }];
+    for (const item of models) model.createEl("option", { value: item.id, text: item.label });
+    model.value = plugin.model;
+    const effort = select("reasoningLevel");
+    const renderEffort = (value?: Effort) => {
+      effort.empty();
+      effort.createEl("option", { value: "", text: t("providerDefault") });
+      const levels = plugin.models.find(item => item.id === model.value)?.efforts ?? [];
+      for (const level of levels) effort.createEl("option", { value: level, text: level });
+      effort.disabled = !levels.length;
+      effort.value = value && levels.includes(value) ? value : "";
+    };
+    renderEffort(plugin.effort);
+    model.addEventListener("change", () => renderEffort());
+    let permission: HTMLSelectElement | undefined;
+    if (plugin.provider.id === "codex") {
+      permission = select("permissionMode");
+      permission.createEl("option", { value: "read-only", text: t("permissionRead") });
+      permission.createEl("option", { value: "workspace-write", text: t("permissionWrite") });
+      permission.value = plugin.codexPermission;
+      form.createEl("small", { text: t("permissionHint") });
+    }
+    form.createEl("button", { text: t("confirm"), cls: "mod-cta", attr: { type: "submit" } });
+    form.addEventListener("submit", event => {
+      event.preventDefault();
+      plugin.setModelOptions(model.value, isEffort(effort.value) ? effort.value : undefined,
+        permission?.value === "read-only" ? "read-only" : "workspace-write");
+      this.close();
     });
   }
 }

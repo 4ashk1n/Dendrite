@@ -58,7 +58,7 @@ export function canLinkPath(chat: Chat, target: Branch, source: Branch) {
 }
 
 export function mergeSnapshot(chat: Chat, target: Branch, source: Branch, messageId: string,
-  snapshot: string, mode?: "path"): Merge {
+  snapshot: string, mode?: "path", nextTurn = false): Merge {
   const message = anchoredMessage(source, messageId);
   if (!chat.branches.includes(target) || !chat.branches.includes(source) || source === target || target.archived
     || !message || !snapshot.trim() || (mode === "path" && !canLinkPath(chat, target, source))
@@ -67,7 +67,7 @@ export function mergeSnapshot(chat: Chat, target: Branch, source: Branch, messag
   }
   const merge: Merge = {
     id: randomUUID(), sourceBranchId: source.id, sourceTitle: source.title,
-    anchor: makeAnchor(message), snapshot: snapshot.trim(), afterTurns: target.turns.length, mode,
+    anchor: makeAnchor(message), snapshot: snapshot.trim(), afterTurns: target.turns.length, mode, ...(nextTurn ? { nextTurn } : {}),
   };
   target.merges.push(merge);
   return merge;

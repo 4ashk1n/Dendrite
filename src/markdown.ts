@@ -26,3 +26,9 @@ export function safeMarkdown(markdown: string): string {
 function escapeMarkdown(char: string): string {
   return ({ "<": "&lt;", "!": "&#33;", "`": "&#96;", "~": "&#126;" })[char] ?? char;
 }
+
+/** Turn lightweight inline formatting into a readable plain-text control label. */
+export function markdownLabel(text: string) {
+  return text.replace(/!?\[([^\]]+)\]\([^)]*\)/gu, "$1")
+    .replace(/(\*{1,3}|_{1,3}|~~|[\x60$])(.+?)\1/gu, "$2").replace(/\s+/gu, " ").trim() || text;
+}

@@ -3,6 +3,7 @@ import type { WorkspaceLeaf } from "obsidian";
 import { actionButton, BranchSearch } from "./branch-dialogs.ts";
 import { visiblePages } from "./branches.ts";
 import type { Anchor } from "./domain.ts";
+import { markdownLabel } from "./markdown.ts";
 import { t } from "./i18n.ts";
 import type Dendrite from "./main.ts";
 import { Transcript } from "./transcript.ts";
@@ -148,13 +149,15 @@ export class ChatView extends ItemView {
       this.stackKey = stackKey;
       const oldLeft = this.stack.scrollLeft;
       this.stack.empty();
-      for (const id of activation.slice(0, activation.length - visible.length)) {
-        const branch = controller.branch(id);
-        if (!branch) continue;
-        iconButton(this.stack, "git-branch", branch.title, () => {
+      for (const branch of controller.chat.branches) {
+        if (!activation.includes(branch.id)) continue;
+        const tab = this.stack.createDiv("dendrite-tab-row");
+        const open = iconButton(tab, "git-branch", markdownLabel(branch.title), () => {
           controller.activate(branch);
           this.focusBranch(branch.id);
         }, { text: true, cls: "dendrite-stack-tab" });
+        open.setAttribute("aria-current", controller.selected === branch ? "page" : "false");
+        if (activation.length > 1 || branch !== controller.root) iconButton(tab, "x", t("closeTab"), () => controller.closeTab(branch), { cls: "dendrite-tab-close" });
       }
       this.stack.hidden = !this.stack.childElementCount;
       this.stack.scrollLeft = oldLeft;
