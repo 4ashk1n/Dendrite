@@ -78,3 +78,9 @@ Earlier host checks covered knowledge undo, scoped reads, exact dispatch, native
 - A project defines its tag catalog. The regular Codex reply can suggest one standalone entry with a title, explanation and tags. The store validates tags and saves the originating reply. Smart context can retrieve matching notes from the active project.
 - Agent working notes use `Agent/MEMORY.md` with the existing Codex workspace permissions. Automatic user-note retrieval excludes the Agent folder.
 - Checks on 2026-11-26: typecheck, lint, 52 tests, build. Isolated Obsidian verified tag editing, project and tag filtering, simulated Codex suggestions, provenance, narrow layout, storage after reload and separation from agent notes.
+
+## Saving requested explanations reliably
+
+- Enabled automatic Codex memory by default for selected projects with eligible permissions and context. An explicit opt-out is preserved and the project view shows the active state or blocker.
+- For direct explanation requests, the existing reply supplies a short local entry when the provider omits the structured proposal. Finished replies can also be saved manually without a new provider call.
+- Checks on 2026-11-26: typecheck, lint, 53 tests, build. In isolated Obsidian verified fallback saving from a plain simulated Codex reply, Russian tag matching, the status toggle, opt-out and manual saving.

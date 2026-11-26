@@ -286,13 +286,17 @@ export class Transcript extends Component {
     this.renderBody(prompt, true);
     const answer = turn.assistant;
     const reply = this.appendMessage(answer, t("assistant") + " · " + (answer.provider === "mock" ? "Mock" : answer.model),
-      () => branch.archived ? [] : [
-        { icon: "rotate-cw", label: t("regenerate"), description: t("regenerateHint"),
+      () => [
+        { icon: "bookmark-plus", label: t("rememberReply"), description: t("rememberReplyHint"),
+          disabled: answer.status !== "complete" || !answer.content.trim() || !this.plugin.memory,
+          run: () => { void this.plugin.rememberReply(branch, turn); } },
+        ...(!branch.archived ? [{
+          icon: "rotate-cw", label: t("regenerate"), description: t("regenerateHint"),
           disabled: !this.plugin.canSend || !controller.hasCapacity, run: () => {
             if (!this.plugin.canSend || !controller.hasCapacity) return;
             const revision = this.fork(turn.user.id, { revision: true });
             void this.plugin.send(undefined, revision);
-          } },
+          } }] : []),
       ]);
     const status = reply.article.createEl("small", { cls: "dendrite-reply-status", attr: { role: "status" } });
     const retry = iconButton(reply.actions, "rotate-ccw", t("retry"), () => { void this.plugin.send(turn, branch); });

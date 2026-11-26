@@ -162,6 +162,7 @@ export class MemoryView extends ItemView {
   private resultCount?: HTMLElement;
   private projectSelect?: HTMLSelectElement;
   private filters?: HTMLElement;
+  private autoMemory?: { toggle: HTMLInputElement; status: HTMLElement };
   private entryActions: HTMLButtonElement[] = [];
   private readonly categoryCounts = new Map<Category, HTMLElement>();
   private menuLifetime?: AbortController;
@@ -192,6 +193,7 @@ export class MemoryView extends ItemView {
     this.renderControls();
     this.renderItems();
     this.unsubscribePlugin = this.plugin.subscribe(() => {
+      this.updateAutoMemory();
       if (!this.unsubscribe && this.plugin.memory) { this.subscribe(); this.renderItems(); }
       const project = this.plugin.controller?.chat.conversation.projectId;
       if (project !== this.project) {
@@ -220,6 +222,7 @@ export class MemoryView extends ItemView {
     this.projectSelect = undefined;
     this.resultCount = undefined;
     this.filters = undefined;
+    this.autoMemory = undefined;
     this.entryActions = [];
     this.categoryNav.createEl("small", { text: t("memoryUser"), cls: "dendrite-memory-nav-title" });
     for (const [id, config] of Object.entries(categories) as [Category, typeof categories[Category]][]) {
@@ -266,7 +269,25 @@ export class MemoryView extends ItemView {
     search.value = this.query;
     search.addEventListener("input", () => { this.query = search.value; this.renderItems(); });
     this.resultCount = filters.createSpan({ cls: "dendrite-results-count", attr: { role: "status" } });
-    if (this.category === "project") this.filters = this.controls.createDiv("dendrite-memory-tags");
+    if (this.category === "project") {
+      const row = this.controls.createDiv("dendrite-auto-memory");
+      const label = row.createEl("label");
+      const toggle = label.createEl("input", { attr: { type: "checkbox" } });
+      label.createSpan({ text: t("autoProjectMemory") });
+      const status = row.createEl("small", { attr: { role: "status" } });
+      this.autoMemory = { toggle, status };
+      toggle.onchange = () => this.plugin.setAutoProjectMemory(toggle.checked);
+      this.updateAutoMemory();
+      this.filters = this.controls.createDiv("dendrite-memory-tags");
+    }
+  }
+
+  private updateAutoMemory() {
+    if (!this.autoMemory) return;
+    const { toggle, status } = this.autoMemory;
+    toggle.checked = this.plugin.autoProjectMemory;
+    const label = t(this.plugin.projectMemoryStatus());
+    if (status.textContent !== label) status.setText(label);
   }
 
   private create(kind: "entry" | "project" | "global") {

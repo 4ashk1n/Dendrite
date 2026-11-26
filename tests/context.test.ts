@@ -1,4 +1,4 @@
-import { allowedMemoryTags, memoryTags, projectMemoryCommand } from "../src/memory.ts";
+import { allowedMemoryTags, explanationRequest, memoryTags, projectMemoryCommand, replyMemory } from "../src/memory.ts";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { test } from "node:test";
@@ -215,4 +215,18 @@ test("provider-side memory instructions count towards the assembled context budg
   assert.ok(enriched.tokens > original.tokens);
   assert.match(enriched.parts[0].instruction ?? "", /Mathematics/u);
   assert.equal(enriched.instructions, original.instructions);
+});
+
+test("an explicitly requested explanation can be saved and tagged even without a Codex suggestion", () => {
+  const prompt = "Объясни мне теорему из геометрии про параллельные прямые.";
+  const answer = "Это **теорема Фалеса**. Если параллельные прямые отсекают равные отрезки на одной стороне угла, то и на другой они равны.";
+  assert.equal(explanationRequest(prompt), true);
+  assert.equal(explanationRequest("Понял"), false);
+  assert.equal(explanationRequest("Please explain recursion"), true);
+  assert.equal(explanationRequest("Explanation follows"), false);
+  const catalog = ["геометрия", "программирование"];
+  assert.deepEqual(replyMemory(prompt, answer, catalog), {
+    title: "теорема Фалеса", body: answer.replaceAll("**", ""), tags: ["геометрия"],
+  });
+  assert.equal(replyMemory(prompt, answer, catalog, true)?.body, answer);
 });

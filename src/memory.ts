@@ -52,6 +52,33 @@ export function memorySuggestion(value: unknown): MemorySuggestion | undefined {
   return { title, body, tags: memoryTags(proposal.tags) };
 }
 
+export function explanationRequest(prompt: string) {
+  return /^(?:(?:пожалуйста[, ]*|please\s+))?(?:(?:объясни(?:те)?|разъясни(?:те)?|расскажи(?:те)?\s+(?:про|о)|что\s+такое|как\s+работает|почему)(?=\s|[?!,:]|$)|(?:explain|what\s+(?:is|are)|how\s+does|why)\b)/iu.test(prompt.trim());
+}
+
+export function replyMemory(prompt: string, answer: string, catalog: readonly string[], copyMarkdown = false): MemorySuggestion | undefined {
+  const plain = (text: string) => text.replace(/```[\s\S]*?```/gu, " ").replace(/!?\[([^\]]+)\]\([^\n)]*\)/gu, "$1")
+    .replace(/[\p{Cc}\p{Cf}]/gu, " ").replace(/[*_`<>#]/gu, "").replace(/\s+/gu, " ").trim();
+  const clip = (text: string, length: number) => {
+    const chars = Array.from(text);
+    return chars.length > length ? chars.slice(0, length - 1).join("").trimEnd() + "…" : text;
+  };
+  const introduction = /^(?:это\s+|(?:this|that)\s+is\s+)?\*\*([^*\r\n]{2,120})\*\*(?=[.!:\s]|$)/iu.exec(answer.trim());
+  const title = clip(plain(introduction?.[1] ?? prompt), 100);
+  const body = clip(copyMarkdown ? answer.trim() : plain(answer), copyMarkdown ? 6_000 : 290);
+  if (!title || !body || !copyMarkdown && (!projectMemorySuggestion(title) || !projectMemorySuggestion(body))) return;
+  const words = terms(prompt + " " + answer.slice(0, 4_000));
+  const tags = catalog.filter(tag => {
+    const label = terms(tag);
+    return label.length > 0 && words.some((_, index) => label.every((term, offset) => {
+      const word = words[index + offset];
+      return word === term || !!word && /[а-яё]/iu.test(term) && term.length >= 7 && word.length >= 7
+        && term.slice(0, -2) === word.slice(0, -2);
+    }));
+  });
+  return { title, body, tags };
+}
+
 export function projectMemorySuggestion(value: unknown) {
   if (typeof value !== "string") return;
   const text = value.trim();

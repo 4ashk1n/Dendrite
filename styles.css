@@ -471,6 +471,9 @@
 .dendrite-memory-nav-title { padding: 4px 8px; flex-shrink: 0; color: var(--text-muted); }
 .dendrite .dendrite-memory-agent-tab { margin-block-start: 8px; }
 .dendrite-memory-actions { flex-wrap: wrap; }
+.dendrite-auto-memory { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin-bottom: 8px; }
+.dendrite-auto-memory label { display: inline-flex; align-items: center; gap: 4px; font-size: 13px; }
+.dendrite-auto-memory small { color: var(--text-muted); }
 .dendrite-memory-tags, .dendrite-memory-tag-options { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; }
 .dendrite-memory-content > div:first-child > .dendrite-memory-tags { margin-bottom: 12px; }
 .dendrite-memory-tag-options { border: 1px solid var(--background-modifier-border); border-radius: 8px; margin: 0; }

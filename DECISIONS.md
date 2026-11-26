@@ -36,3 +36,5 @@ Append concise dated decisions with rationale and consequences; never rewrite hi
 - 2026-11-26, account quota: use the official Codex App Server's `account/rateLimits/read` and show percentages for valid windows of the main Codex bucket. Keep synthetic attempts in storage for tests and exclude them from the dashboard. [Codex App Server](https://learn.chatgpt.com/docs/app-server#6-rate-limits-chatgpt)
 
 - 2026-11-26, tagged project memory: project Markdown holds the user's tag catalog. Individual knowledge entries refer to their project and originating reply. The existing Codex turn proposes a title, short explanation and existing tags. The provider and store validate against the dispatched and current catalogs. Agent working notes live separately in `Agent/MEMORY.md`.
+
+- 2026-11-26, reliable explanation capture: default to automatic memory only for eligible selected projects, preserving explicit opt-out. A direct explanation can contribute a bounded local extract when Codex omits a structured suggestion. Manual saving uses the originating reply and does not dispatch a model request.

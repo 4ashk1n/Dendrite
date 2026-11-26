@@ -22,7 +22,7 @@ import { buildContext, contextInstructions, estimate } from "./context.ts";
 import type { PreparedContext } from "./context.ts";
 import { contextLimits, defaultContext } from "./context-types.ts";
 import type { ContextSettings } from "./context-types.ts";
-import { memorySuggestion, projectMemoryCommand } from "./memory.ts";
+import { explanationRequest, memorySuggestion, projectMemoryCommand, replyMemory } from "./memory.ts";
 import type { MemorySuggestion } from "./memory.ts";
 import { MemoryVault } from "./memory-vault.ts";
 import { MemoryView, memoryViewType } from "./memory-view.ts";
@@ -63,7 +63,7 @@ export default class Dendrite extends Plugin {
   model = "";
   effort?: Effort;
   codexPermission: CodexPermission = "workspace-write";
-  autoProjectMemory = false;
+  autoProjectMemory = true;
   connection?: AbortController;
   liveSelected = false;
   private readonly listeners = new Set<() => void>();
@@ -98,7 +98,7 @@ export default class Dendrite extends Plugin {
       this.concurrency = concurrency;
     }
     if (typeof codexPath === "string") this.codexPath = codexPath;
-    this.autoProjectMemory = this.app.loadLocalStorage("dendrite-auto-project-memory") === true;
+    this.autoProjectMemory = this.app.loadLocalStorage("dendrite-auto-project-memory") !== false;
     if (typeof endpoint === "string" && typeof externalModel === "string") {
       try { this.externalConfig = externalConnection(endpoint, externalModel); } catch { /* Invalid saved endpoint. */ }
     }
@@ -301,12 +301,13 @@ export default class Dendrite extends Plugin {
 
   private requestOptions(settings?: ContextSettings, projectId?: string) {
     const agentMemory = settings?.mode === "full" || settings?.mode === "smart";
-    const autoProjectMemory = agentMemory && this.autoProjectMemory && this.codexPermission === "workspace-write";
+    const project = projectId && this.memory?.byId(projectId);
+    const autoProjectMemory = project && agentMemory && this.autoProjectMemory && this.codexPermission === "workspace-write";
     return {
       ...(this.effort ? { effort: this.effort } : {}),
       ...(this.provider.id === "codex" ? { permission: this.codexPermission,
         ...(agentMemory ? { agentMemory: true } : {}),
-        ...(autoProjectMemory ? { autoProjectMemory, projectTags: (projectId && this.memory?.byId(projectId)?.tags) || [] } : {}),
+        ...(autoProjectMemory ? { autoProjectMemory, projectTags: project.tags ?? [] } : {}),
       } : {}),
     };
   }
@@ -484,30 +485,54 @@ export default class Dendrite extends Plugin {
     const provider = this.provider;
     const controller = this.controller;
     const project = controller?.chat.conversation.projectId;
-    const projectTitle = controller?.root.title.trim() || t("memoryProject");
     let suggestion: MemorySuggestion | undefined;
     const sending = controller?.send(provider, preview.request.model, retry, branch, preview.request,
       proposal => { suggestion = memorySuggestion(proposal); });
     onStart?.();
     const turn = await sending;
-    if (suggestion && turn && controller === this.controller && controller && !this.unloaded && this.autoProjectMemory) {
-      try {
-        const entry = await this.memory?.recordExplanation(project, projectTitle, suggestion,
-          { branchId: branch.id, messageId: turn.assistant.id });
-        if (entry && !this.unloaded && controller === this.controller) {
-          if (controller.chat.conversation.projectId === project) controller.setProject(entry.id);
-          const saved = await controller.flush();
-          if (!this.unloaded) new Notice(saved ? t("projectMemorySaved") + " · " + entry.title : t("storageWrite"));
-        }
-      } catch {
-        if (!this.unloaded) new Notice(t("memoryFailed"));
+    if (turn?.assistant.status === "complete" && controller && project && preview.request.autoProjectMemory
+      && this.autoProjectMemory && !this.unloaded && controller === this.controller) {
+      if (explanationRequest(turn.user.content) && !suggestion?.tags.length) {
+        const local = replyMemory(turn.user.content, turn.assistant.content, preview.request.projectTags ?? []);
+        if (!suggestion) suggestion = local;
+        else if (local) suggestion.tags = local.tags;
       }
+      if (suggestion) await this.persistReplyMemory(controller, project, branch, turn, suggestion);
     }
     if (turn?.assistant.error === "auth" || turn?.assistant.error === "consent") {
       this.models = [];
       this.notify();
     }
     return !!turn;
+  }
+
+  async rememberReply(branch: Branch, turn: Turn) {
+    const controller = this.controller;
+    if (!controller || !branch.turns.includes(turn) || turn.assistant.status !== "complete") return;
+    const project = controller.chat.conversation.projectId;
+    const catalog = (project && this.memory?.byId(project)?.tags) || [];
+    const suggestion = replyMemory(turn.user.content, turn.assistant.content, catalog, true);
+    if (suggestion) await this.persistReplyMemory(controller, project, branch, turn, suggestion);
+    else new Notice(t("memoryFailed"));
+  }
+
+  private async persistReplyMemory(controller: ChatController, project: string | undefined, branch: Branch,
+    turn: Turn, suggestion: MemorySuggestion) {
+    try {
+      if (!(await controller.flush())) { new Notice(t("storageWrite")); return; }
+      if (this.unloaded || controller !== this.controller || !this.memory) return;
+      const title = controller.root.title.trim() || t("memoryProject");
+      const entry = await this.memory.recordExplanation(project, title, suggestion,
+        { branchId: branch.id, messageId: turn.assistant.id });
+      if (this.unloaded || controller !== this.controller) return;
+      if (project !== entry.id && controller.chat.conversation.projectId === project) {
+        controller.setProject(entry.id);
+        if (!(await controller.flush())) { new Notice(t("storageWrite")); return; }
+      }
+      new Notice(t("projectMemorySaved") + " · " + entry.title);
+    } catch {
+      if (!this.unloaded) new Notice(t("memoryFailed"));
+    }
   }
 
   private async saveProjectMemory(branch: Branch, content: string, onStart?: () => void) {
@@ -535,6 +560,15 @@ export default class Dendrite extends Plugin {
       this.preparing.delete(branch.id);
       this.notify();
     }
+  }
+
+  projectMemoryStatus() {
+    if (!this.autoProjectMemory) return "autoMemoryOff";
+    if (this.provider.id !== "codex") return "autoMemoryNeedsCodex";
+    if (this.codexPermission !== "workspace-write") return "autoMemoryNeedsWrite";
+    if (!this.controller?.chat.conversation.projectId) return "autoMemoryNeedsProject";
+    const mode = (this.controller.selected.context ?? defaultContext).mode;
+    return mode === "full" || mode === "smart" ? "autoMemoryReady" : "autoMemoryNeedsContext";
   }
 
   setAutoProjectMemory(enabled: boolean) {
