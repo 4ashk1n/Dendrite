@@ -5,7 +5,7 @@ import type { App, Vault, WorkspaceLeaf } from "obsidian";
 import { CodexProvider, ExternalProvider, codexMemoryContext, externalConnection } from "./additional-providers.ts";
 import type { ExternalConnection } from "./additional-providers.ts";
 import { ContextDocuments } from "./documents.ts";
-import { ChatController } from "./controller.ts";
+import { ChatController, defaultGenerationMinutes, validGenerationMinutes } from "./controller.ts";
 import { anchoredMessage, isId, makeAnchor, record } from "./domain.ts";
 import type { Anchor, Branch, Turn } from "./domain.ts";
 import { t } from "./i18n.ts";
@@ -43,6 +43,7 @@ type ReloadingVault = Vault & { [shutdown]?: Promise<void> };
 export default class Dendrite extends Plugin {
   folder = "Dendrite";
   concurrency = 2;
+  generationMinutes = defaultGenerationMinutes;
   controller?: ChatController;
   memory?: MemoryVault;
   documents?: ContextDocuments;
@@ -91,13 +92,14 @@ export default class Dendrite extends Plugin {
   async onload() {
     await (this.app.vault as ReloadingVault)[shutdown];
     if (this.unloaded) return;
-    const { folder, concurrency, codexPath, endpoint, externalModel } = record(await this.loadData());
+    const { folder, concurrency, codexPath, endpoint, externalModel, generationMinutes } = record(await this.loadData());
     if (this.unloaded) return;
     if (typeof folder === "string") this.folder = folder;
     if (typeof concurrency === "number" && Number.isInteger(concurrency) && concurrency >= 1 && concurrency <= 8) {
       this.concurrency = concurrency;
     }
     if (typeof codexPath === "string") this.codexPath = codexPath;
+    if (validGenerationMinutes(generationMinutes)) this.generationMinutes = generationMinutes;
     this.autoProjectMemory = this.app.loadLocalStorage("dendrite-auto-project-memory") !== false;
     if (typeof endpoint === "string" && typeof externalModel === "string") {
       try { this.externalConfig = externalConnection(endpoint, externalModel); } catch { /* Invalid saved endpoint. */ }
@@ -129,7 +131,7 @@ export default class Dendrite extends Plugin {
       const chat = await store.load();
       if (this.unloaded) return;
       this.store = store;
-      this.controller = new ChatController(chat, store, undefined, this.concurrency);
+      this.controller = new ChatController(chat, store, this.generationMinutes * 60_000, this.concurrency);
       const documents = this.documents = new ContextDocuments(adapter.getBasePath(), this.folder.trim(), store);
       void documents.ensure().catch(() => new Notice(t("documentFolderFailed")));
       const memory = this.memory = new MemoryVault(this.app, adapter.getBasePath(), this.folder.trim());
@@ -604,7 +606,9 @@ export default class Dendrite extends Plugin {
     const operation = this.auxiliary = new AbortController();
     let settled!: () => void;
     this.auxiliaryDone = new Promise<void>(resolve => { settled = resolve; });
-    const scoped = AbortSignal.any([signal, operation.signal, AbortSignal.timeout(120_000)]);
+    const signals = [signal, operation.signal];
+    if (this.generationMinutes > 0) signals.push(AbortSignal.timeout(this.generationMinutes * 60_000));
+    const scoped = AbortSignal.any(signals);
     const provider = this.provider;
     const request: Request = { requestId: randomUUID(), model: provider.id === "mock" ? "mock" : this.model,
       mode: "chat", instructions: instruction, purpose, messages };
@@ -638,12 +642,17 @@ export default class Dendrite extends Plugin {
     }
   }
 
-  private persistSettings(folder = this.folder, concurrency = this.concurrency, external = this.externalConfig) {
-    return this.saveData({ folder, concurrency, codexPath: this.codexPath,
+  private persistSettings(folder = this.folder, concurrency = this.concurrency, external = this.externalConfig,
+    generationMinutes = this.generationMinutes, codexPath = this.codexPath) {
+    return this.saveData({ folder, concurrency, codexPath, generationMinutes,
       endpoint: external?.endpoint, externalModel: external?.model });
   }
 
-  async saveSettings(folder: string, concurrency: number, codexPath: string) {
+  async saveSettings(folder: string, concurrency: number, codexPath: string, generationMinutes: number) {
+    if (!validGenerationMinutes(generationMinutes)) {
+      new Notice(t("generationTimeoutInvalid"));
+      return;
+    }
     try {
       folderParts(folder);
     } catch {
@@ -651,10 +660,12 @@ export default class Dendrite extends Plugin {
       return;
     }
     try {
-      this.codexPath = codexPath.trim();
-      await this.persistSettings(folder.trim(), concurrency);
+      await this.persistSettings(folder.trim(), concurrency, this.externalConfig, generationMinutes, codexPath.trim());
       this.folder = folder.trim();
+      this.codexPath = codexPath.trim();
       this.concurrency = concurrency;
+      this.generationMinutes = generationMinutes;
+      if (this.controller) this.controller.timeoutMs = generationMinutes * 60_000;
       new Notice(t("settingsSaved"));
     } catch {
       new Notice(t("storageWrite"));
@@ -670,6 +681,7 @@ class HistorySettings extends PluginSettingTab {
     let folder = this.plugin.folder;
     let concurrency = this.plugin.concurrency;
     let codexPath = this.plugin.codexPath;
+    let generationMinutes = this.plugin.generationMinutes;
     new Setting(this.containerEl)
       .setName(t("folder"))
       .setDesc(t("folderHint"))
@@ -679,12 +691,22 @@ class HistorySettings extends PluginSettingTab {
         for (let count = 1; count <= 8; count++) dropdown.addOption(String(count), String(count));
         dropdown.setValue(String(concurrency)).onChange(value => { concurrency = Number(value); });
       });
+    new Setting(this.containerEl).setName(t("generationTimeout")).setDesc(t("generationTimeoutHint"))
+      .addText(input => {
+        input.inputEl.type = "number";
+        input.inputEl.min = "0";
+        input.inputEl.max = "60";
+        input.inputEl.step = "1";
+        input.setValue(String(generationMinutes)).onChange(value => {
+          generationMinutes = value.trim() ? Number(value) : NaN;
+        });
+      });
     new Setting(this.containerEl).setName(t("codexPath")).setDesc(t("codexPathHint"))
       .addText(input => input.setValue(codexPath).onChange(value => { codexPath = value; }));
     new Setting(this.containerEl).setName(t("autoProjectMemory")).setDesc(t("autoProjectMemoryHint"))
       .addToggle(toggle => toggle.setValue(this.plugin.autoProjectMemory).onChange(value => this.plugin.setAutoProjectMemory(value)));
     new Setting(this.containerEl).addButton(button => button.setButtonText(t("saveSettings"))
-      .onClick(() => { void this.plugin.saveSettings(folder, concurrency, codexPath); }));
+      .onClick(() => { void this.plugin.saveSettings(folder, concurrency, codexPath, generationMinutes); }));
   }
 }
 

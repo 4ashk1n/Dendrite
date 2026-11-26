@@ -89,3 +89,8 @@ Earlier host checks covered knowledge undo, scoped reads, exact dispatch, native
 
 - Linked documents now appear under a collapsed “Branch sources” panel outside the draft. The list offers detach and opens the context inspector to see the request’s selected excerpts.
 - Checks on 2026-11-26: typecheck, lint, 53 tests, build. Isolated Obsidian verified collapsed and narrow layouts, persistence across messages, exclusion in Minimal context, inclusion in Full, and unlinking.
+
+## Configurable generation timeout
+
+- Dendrite settings now accept 0–60 minutes per generation. The default is 10 minutes. Zero omits the local timer for chat, summaries and prompt rewriting while keeping manual cancellation.
+- Checks on 2026-11-26: typecheck, lint, 54 tests, build. Isolated Obsidian verified saving zero, immediate application to new generations and persistence after plugin reload.

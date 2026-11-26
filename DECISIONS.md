@@ -40,3 +40,5 @@ Append concise dated decisions with rationale and consequences; never rewrite hi
 - 2026-11-26, reliable explanation capture: default to automatic memory only for eligible selected projects, preserving explicit opt-out. A direct explanation can contribute a bounded local extract when Codex omits a structured suggestion. Manual saving uses the originating reply and does not dispatch a model request.
 
 - 2026-11-26, branch source visibility: display persistent document links outside the message draft. Keep request-specific inclusion and budget status in the context inspector.
+
+- 2026-11-26, generation deadline: persist a local timeout per vault. Zero disables it; positive values bound new generation requests. Provider and login deadlines are independent.

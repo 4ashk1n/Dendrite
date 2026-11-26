@@ -11,6 +11,10 @@ import type { Provider, Request, StreamEvent } from "./provider.ts";
 import { estimateInput } from "./usage.ts";
 import type { UsageEvent } from "./usage.ts";
 
+export const defaultGenerationMinutes = 10;
+export const validGenerationMinutes = (value: unknown): value is number =>
+  typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= 60;
+
 export class ChatController {
   private listeners = new Set<() => void>();
   private readonly active = new Map<string, { abort: AbortController; done: Promise<void> }>();
@@ -24,7 +28,7 @@ export class ChatController {
   constructor(
     readonly chat: Chat,
     private readonly store: { save(chat: Chat): Promise<void> },
-    private readonly timeoutMs = 120_000,
+    public timeoutMs = defaultGenerationMinutes * 60_000,
     private readonly globalLimit = 2,
   ) {}
 
@@ -362,12 +366,13 @@ export class ChatController {
     this.notify();
     let memory: MemorySuggestion | undefined;
     let iterator: AsyncIterator<StreamEvent> | undefined;
+    const timeoutMs = this.timeoutMs;
     let timeout: ReturnType<typeof setTimeout> | undefined;
     let abort: (() => void) | undefined;
     try {
       if (!(await this.flush())) throw new ProviderError("storageWrite");
       active.signal.throwIfAborted();
-      timeout = setTimeout(() => active.abort("timeout"), this.timeoutMs);
+      if (timeoutMs > 0) timeout = setTimeout(() => active.abort("timeout"), timeoutMs);
       const aborted = new Promise<never>((_, reject) => {
         abort = () => reject(active.signal.reason);
         active.signal.addEventListener("abort", abort, { once: true });

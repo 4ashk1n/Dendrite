@@ -252,3 +252,26 @@ test("project memory is handed to the host only after a complete, persisted, wri
     assert.deepEqual(captured, expected ? ["The release color is amber."] : []);
   }
 });
+
+test("unlimited chat generation continues beyond the old deadline and still supports Stop", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let started!: () => void;
+  const dispatched = new Promise<void>(resolve => { started = resolve; });
+  class Slow extends MockProvider {
+    async *stream(_request: Request, signal: AbortSignal): AsyncGenerator<StreamEvent> {
+      const stopped = new Promise<void>(resolve => signal.addEventListener("abort", () => resolve(), { once: true }));
+      started();
+      yield { type: "delta", text: "working" };
+      await stopped;
+    }
+  }
+  const controller = new ChatController(newChat(), { save: async () => {} }, 0);
+  controller.setDraft("question");
+  const generation = controller.send(new Slow(), "mock");
+  await dispatched;
+  t.mock.timers.tick(3_600_001);
+  assert.equal(controller.root.turns[0].assistant.status, "streaming");
+  controller.cancel();
+  const turn = await generation;
+  assert.equal(turn?.assistant.status, "cancelled");
+});
