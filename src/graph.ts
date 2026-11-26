@@ -3,6 +3,8 @@ import { safeMarkdown } from "./markdown.ts";
 
 export const nodeWidth = 200;
 export const nodeHeight = 86;
+export const headerWidth = 242;
+export const headerHeight = 106;
 
 export type GraphNode = Point & {
   branch: Branch; width: number; height: number; group?: string;
@@ -96,11 +98,12 @@ export class GraphViewport {
 
   query(left: number, top: number, right: number, bottom: number) {
     const visible: ConversationNode[] = [];
-    for (let i = this.lowerBound(this.rows, top - nodeHeight, row => row[0]); i < this.rows.length; i++) {
+    for (let i = this.lowerBound(this.rows, top - headerHeight, row => row[0]); i < this.rows.length; i++) {
       const [y, row] = this.rows[i];
       if (y > bottom) break;
-      for (let j = this.lowerBound(row, left - nodeWidth, node => node.x); j < row.length && row[j].x <= right; j++) {
-        visible.push(row[j]);
+      for (let j = this.lowerBound(row, left - headerWidth, node => node.x); j < row.length && row[j].x <= right; j++) {
+        const node = row[j];
+        if (node.x + node.width >= left && node.y + node.height >= top) visible.push(node);
       }
     }
     return visible;
@@ -144,7 +147,7 @@ export function conversationGraph(chat: Chat, showArchived = false) {
     const lane = Math.max(nextLane, branch.parentId ? (columns.get(branch.parentId) ?? 0) + 320 : 0);
     nextLane = lane + 320;
     const defaultY = anchor?.y ?? 0;
-    const header = { ...node, id: branch.id, x: saved?.x ?? lane, y: saved?.y ?? defaultY };
+    const header = { ...node, id: branch.id, x: saved?.x ?? lane, y: saved?.y ?? defaultY, width: headerWidth, height: headerHeight };
     columns.set(branch.id, lane);
     const section: ConversationChatNode[] = [header];
     let previous = branch.id;
@@ -156,7 +159,7 @@ export function conversationGraph(chat: Chat, showArchived = false) {
       for (const message of [turn.user, turn.assistant]) {
         const reply = message.role === "assistant";
         const point = { x: top.x, y: top.y + (reply ? pairGap : 0) };
-        section.push({ ...header, ...point, id: message.id, message, mateId: reply ? turn.user.id : turn.assistant.id });
+        section.push({ ...header, ...point, id: message.id, width: nodeWidth, height: nodeHeight, message, mateId: reply ? turn.user.id : turn.assistant.id });
         points.set(message.id, { x: lane, y: defaultY + 130 + turnIndex * 232 + (reply ? pairGap : 0) });
         edges.push({ id: "next-" + message.id, from: previous, to: message.id, kind: message.role === "assistant" ? "reply" : "message" });
         previous = message.id;
@@ -165,7 +168,7 @@ export function conversationGraph(chat: Chat, showArchived = false) {
     if (!showArchived && (branch.archived || (branch.id === chat.conversation.rootBranchId && chat.ui.hideRootOnGraph))) continue;
     if (branch.merges.some(merge => merge.nextTurn && merge.afterTurns === branch.turns.length)) {
       const id = draftNodeId(branch.id);
-      section.push({ ...header, id, draft: true, y: header.y + 130 + branch.turns.length * 232 });
+      section.push({ ...header, id, width: nodeWidth, height: nodeHeight, draft: true, y: header.y + 130 + branch.turns.length * 232 });
       edges.push({ id: "next-" + id, from: previous, to: id, kind: "message" });
     }
     sections.set(branch.id, section);
@@ -242,4 +245,20 @@ export function canvasProjection(chat: Chat, labels: Record<GraphEdge["kind"], s
       label: labels[edge.kind], color: { branch: "5", revision: "6", merge: "2" }[edge.kind],
     })),
   };
+}
+
+type Bounds = Pick<GraphNode, "x" | "y" | "width" | "height">;
+
+export function edgeCurve(from: Bounds, to: Bounds, fromCard: boolean, toCard: boolean, scale: number) {
+  const cx = from.x + from.width / 2, cy = from.y + from.height / 2;
+  const tx = to.x + to.width / 2, ty = to.y + to.height / 2;
+  const dx = tx - cx, dy = ty - cy;
+  const horizontal = Math.abs(dx) > Math.abs(dy) * 0.8;
+  const normal = horizontal ? { x: Math.sign(dx), y: 0 } : { x: 0, y: Math.sign(dy) };
+  const first = { x: cx + (fromCard ? from.width / 2 * normal.x : 0), y: cy + (fromCard ? from.height / 2 * normal.y : 0) };
+  const last = { x: tx - (toCard ? to.width / 2 * normal.x : 0), y: ty - (toCard ? to.height / 2 * normal.y : 0) };
+  const bend = Math.min(108 / scale, Math.hypot(last.x - first.x, last.y - first.y) * 0.44);
+  return { first, last, normal,
+    controlA: { x: first.x + bend * normal.x, y: first.y + bend * normal.y },
+    controlB: { x: last.x - bend * normal.x, y: last.y - bend * normal.y } };
 }

@@ -46,3 +46,10 @@ Earlier host checks covered knowledge undo, scoped reads, exact dispatch, native
 - Message pairs now drag together. Branch headers translate their whole section in the live preview. Graph merges create a next-turn draft and retarget the edge to the saved question. Node previews and branch search render bounded Markdown. Tabs retain chronological order and can be closed. The inspector groups context parts in a collapsed section.
 - Model preferences persist per provider. Codex uses its local catalog for models and reasoning options, with read-only and Agent workspace write modes. ChatGPT transmits effort where the model supports it. PDF text extraction uses a local helper. DOCX reads bounded document.xml.
 - Checks on 2026-11-26: typecheck, lint, 44 tests, build. Obsidian verified live pair/branch drags, merge, PDF/DOCX payload, Markdown, rename, tabs and inspector. Codex returned its real model catalog without running inference. Mock handled the test response. Screenshots are in dist/refinement-preview/.
+
+## Canvas preview and context clarity
+
+- Section ribbons and arrows now share the same curve, including when a card moves or leaves the viewport. Branch headers are larger and can be renamed in place. Prompt and reply cards use icons, and replies show their model.
+- A single anchored preview displays more Markdown for the selected node. The side-chat action opens the native conversation in a split beside the graph. The stopwatch only runs while a reply is streaming.
+- The context inspector groups conversation, sources and the new message, shows who gets what, retains exclusion toggles and explains the budget and advanced settings. Menus retain native keyboard actions with updated styling.
+- Checks on 2026-11-26: typecheck, lint, 45 tests, build. In isolated Obsidian, Mock verified larger cards, inline rename, selected-node Markdown, side chat, timer progression and cancellation. Checked menu rendering and source-group state after excluding context. Screenshots are in dist/visual-followup/.

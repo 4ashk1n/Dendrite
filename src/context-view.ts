@@ -107,7 +107,7 @@ class SummaryDialog extends Modal {
 
 export class ContextInspector extends Modal {
   private previewId = 0;
-  private partsOpen = false;
+  private readonly expandedGroups = new Set<string>();
   private panel!: HTMLElement;
   private pins!: HTMLElement;
   private message!: HTMLElement;
@@ -143,17 +143,21 @@ export class ContextInspector extends Modal {
     this.pins = pins.createDiv("dendrite-pins");
     this.panel = this.contentEl.createDiv("dendrite-context-panel");
     const advanced = this.contentEl.createEl("details", { cls: "dendrite-advanced" });
-    advanced.createEl("summary", { text: t("advancedContext") });
+    const advancedHeading = advanced.createEl("summary", { cls: "dendrite-context-disclosure" });
+    advancedHeading.createEl("strong", { text: t("advancedContext") });
+    advancedHeading.createEl("small", { text: t("contextAdvancedHint") });
     const form = advanced.createEl("form", { cls: "dendrite-dialog" });
     const fields = form.createDiv("dendrite-context-fields");
     const records = this.plugin.memory?.records() ?? [];
     const project = dropdown(fields, t("currentProject"), [["", t("noProject")], ...records
       .filter(entry => entry.kind === "project").map(entry => [entry.id, entry.title] as const)]);
     project.value = controller.chat.conversation.projectId ?? "";
+    project.parentElement?.createEl("small", { text: t("contextProjectHelp") });
     const number = (key: "contextBudget" | "contextReserve", value: number) => {
       const label = fields.createEl("label", { text: t(key) });
       const input = label.createEl("input", { attr: { type: "number", min: 0, max: contextLimits.budget, required: "true" } });
       input.value = String(value);
+      label.createEl("small", { text: t(key === "contextBudget" ? "contextBudgetHelp" : "contextReserveHelp") });
       return input;
     };
     const budget = number("contextBudget", settings.budget);
@@ -222,8 +226,11 @@ export class ContextInspector extends Modal {
   private async refresh() {
     if (this.closed) return;
     const id = ++this.previewId;
-    const sections = this.panel.querySelector<HTMLDetailsElement>(".dendrite-part-list");
-    if (sections) this.partsOpen = sections.open;
+    for (const item of this.panel.querySelectorAll<HTMLDetailsElement>(".dendrite-source-group")) {
+      const key = item.dataset.group!;
+      if (item.open) this.expandedGroups.add(key);
+      else this.expandedGroups.delete(key);
+    }
     this.panel.setText(t("planning"));
     try {
       const preview = await this.plugin.preview(this.branch);
@@ -241,47 +248,65 @@ export class ContextInspector extends Modal {
     const top = budget.createDiv("dendrite-budget-header");
     top.createEl("strong", { text: t("contextEstimate") });
     const available = plan.settings.budget - plan.settings.reserve;
-    top.createSpan({ text: plan.tokens.toLocaleString() + " / " + available.toLocaleString() });
+    top.createSpan({ text: plan.tokens.toLocaleString() + " / " + available.toLocaleString() + " " + t("contextTokenUnit") });
     const meter = budget.createEl("progress", { attr: { max: available, value: Math.min(plan.tokens, available),
       "aria-label": t("contextEstimate") } });
     meter.classList.toggle("is-overflow", plan.overflow);
-    budget.createEl("small", { text: t("contextEstimateHint") });
+    budget.createEl("small", { text: t("contextTokenHint") });
     if (plan.overflow) budget.createEl("p", { text: t("contextOverflow"), cls: "dendrite-context-error" });
-    const list = this.panel.createEl("details", { cls: "dendrite-part-list" });
-    list.open = this.partsOpen;
-    list.createEl("summary").createSpan({ text: t("parts") + " · " + plan.parts.filter(item => item.reason === "included").length
-      + " / " + plan.parts.length });
-    const groups = new Map<string, HTMLElement>();
-    const names = new Map(this.plugin.controller?.chat.branches.map(branch => [branch.id, branch.title]));
-    for (const item of plan.parts) {
-      const key = item.kind === "history" || item.kind === "merge" ? "history" : item.required ? "prompt" : "documents";
-      let group = groups.get(key);
-      if (!group) {
-        group = list.createDiv("dendrite-context-group");
-        group.createEl("strong", { text: t(key) });
-        groups.set(key, group);
+
+    const overview = this.panel.createDiv("dendrite-context-overview");
+    overview.createEl("h3", { text: t("contextOverview") });
+    overview.createEl("p", { text: t("contextOverviewHint") });
+    const sourceKind = (kind: string) => ["history", "merge", "summary", "quote"].includes(kind) ? "conversation"
+      : kind === "instructions" || kind === "prompt" ? "message" : "sources";
+    const names = new Map(this.plugin.controller?.chat.branches.map(branch => [branch.id, markdownLabel(branch.title)]));
+    const reasons = { budget: "contextReasonBudget", mode: "contextReasonMode", disabled: "contextReasonDisabled",
+      unavailable: "contextReasonUnavailable" } as const;
+    for (const [key, icon, title, hint] of [
+      ["conversation", "messages-square", "contextGroupChat", "contextGroupChatHint"],
+      ["sources", "files", "contextGroupSources", "contextGroupSourcesHint"],
+      ["message", "send", "contextGroupMessage", "contextGroupMessageHint"],
+    ] as const) {
+      const items = plan.parts.filter(item => sourceKind(item.kind) === key);
+      const section = overview.createEl("details", { cls: "dendrite-source-group" });
+      section.dataset.group = key;
+      section.open = this.expandedGroups.has(key);
+      const heading = section.createEl("summary");
+      setIcon(heading.createSpan({ cls: "dendrite-source-icon", attr: { "aria-hidden": "true" } }), icon);
+      const copy = heading.createDiv("dendrite-source-copy");
+      copy.createEl("strong", { text: t(title) });
+      copy.createEl("small", { text: t(hint) });
+      heading.createSpan({ cls: "dendrite-source-count", text: t("contextIncluded") + " · " + items.filter(item => item.reason === "included").length });
+      if (!items.length) section.classList.add("is-empty");
+      const rows = section.createDiv("dendrite-source-rows");
+      if (!items.length && key === "sources") rows.createEl("p", { text: t("contextNoSources") });
+      for (const item of items) {
+        const row = rows.createDiv("dendrite-context-part");
+        const details = row.createEl("details");
+        const label = item.label ? " · " + (names.get(item.label) ?? item.label) : "";
+        const header = details.createEl("summary");
+        header.createSpan({ text: t(item.kind) + label });
+        const reason = Object.hasOwn(reasons, item.reason) ? reasons[item.reason as keyof typeof reasons] : item.reason;
+        header.createEl("small", { text: t(reason) + (item.tokens ? " · " + item.tokens.toLocaleString() + " " + t("contextTokenUnit") : "") });
+        if (!item.required && ["included", "disabled", "budget"].includes(item.reason)) {
+          const checkbox = row.createEl("input", { attr: { type: "checkbox", role: "switch" } });
+          labelAction(checkbox, t("contextPartToggle") + " · " + t(item.kind) + label);
+          checkbox.checked = !plan.settings.excluded.includes(item.id);
+          checkbox.addEventListener("change", () => {
+            const settings = this.branch.context ?? defaultContext;
+            const remaining = settings.excluded.filter(id => id !== item.id);
+            this.setSettings({ ...settings, excluded: checkbox.checked ? remaining : [...remaining, item.id] });
+          });
+        }
+        const text = item.instruction ?? item.messages.map(message => message.content).join("\n\n");
+        if (text) details.createEl("pre", { text });
       }
-      const row = group.createDiv("dendrite-context-part");
-      const details = row.createEl("details");
-      const label = item.label ? " · " + (names.get(item.label) ?? item.label) : "";
-      const heading = details.createEl("summary");
-      heading.createSpan({ text: t(item.kind) + label });
-      heading.createEl("small", { text: item.tokens.toLocaleString() + " · " + t(item.reason) });
-      if (!item.required && ["included", "disabled", "budget"].includes(item.reason)) {
-        const checkbox = row.createEl("input", { attr: { type: "checkbox", role: "switch" } });
-        labelAction(checkbox, t("contextPartToggle") + " · " + t(item.kind) + label);
-        checkbox.checked = !plan.settings.excluded.includes(item.id);
-        checkbox.addEventListener("change", () => {
-          const settings = this.branch.context ?? defaultContext;
-          const remaining = settings.excluded.filter(id => id !== item.id);
-          this.setSettings({ ...settings, excluded: checkbox.checked ? remaining : [...remaining, item.id] });
-        });
-      }
-      const text = item.instruction ?? item.messages.map(message => message.content).join("\n\n");
-      if (text) details.createEl("pre", { text });
     }
     const payload = this.panel.createEl("details", { cls: "dendrite-payload-section" });
-    payload.createEl("summary", { text: t("clientPayload") + " · " + request.model });
+    const technical = payload.createEl("summary", { cls: "dendrite-context-disclosure" });
+    technical.createEl("strong", { text: t("clientPayload") + " · " + request.model });
+    technical.createEl("small", { text: t("contextTechnicalHint") });
     const wire = provider === "chatgpt" ? responsesPayload(request) : provider === "codex" ? { args: codexArgs(request), input: codexInput(request) }
       : provider === "external" ? externalPayload(request) : request;
     payload.createEl("pre", { text: typeof wire === "string" ? wire : JSON.stringify(wire, null, 2), cls: "dendrite-context-payload" });

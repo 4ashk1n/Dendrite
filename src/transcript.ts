@@ -3,6 +3,7 @@ import { lineage } from "./branches.ts";
 import { actionButton, ConfirmArchive, MergeDialog, TextDialog } from "./branch-dialogs.ts";
 import type { ChatController } from "./controller.ts";
 import type { Anchor, Branch, Merge, Message, Scroll, Turn } from "./domain.ts";
+import { runningBadge, updateRunTime } from "./generation-ui.ts";
 import { t } from "./i18n.ts";
 import type Dendrite from "./main.ts";
 import { safeMarkdown } from "./markdown.ts";
@@ -46,6 +47,7 @@ export class Transcript extends Component {
   private renderedMerges = 0;
   private controls = "";
   private pendingMarkdown = 0;
+  private runTimer?: ReturnType<typeof setInterval>;
   private restoring = true;
   private autoFollow = true;
   private closed = false;
@@ -141,6 +143,8 @@ export class Transcript extends Component {
   }
 
   onunload() {
+    clearInterval(this.runTimer);
+    this.runTimer = undefined;
     if (!this.restoring) this.captureScroll();
     this.closed = true;
     this.listeners.abort();
@@ -346,7 +350,17 @@ export class Transcript extends Component {
     row.article.classList.toggle("is-streaming", !final);
     row.status.hidden = assistant.status === "complete";
     const status = t(assistant.error ?? assistant.status);
-    if (row.status.textContent !== status) row.status.setText(status);
+    if (!final) {
+      if (!row.status.querySelector(".dendrite-run-time")) {
+        row.status.empty();
+        runningBadge(row.status, assistant);
+      }
+      this.runTimer ??= setInterval(() => {
+        const clocks = this.el.querySelectorAll<HTMLElement>(".dendrite-run-time");
+        if (!clocks.length) { clearInterval(this.runTimer); this.runTimer = undefined; }
+        else for (const element of clocks) updateRunTime(element, Number(element.dataset.started));
+      }, 250);
+    } else if (row.status.textContent !== status || row.status.childElementCount) row.status.setText(status);
     row.retry.hidden = !final || assistant.status === "complete";
   }
 

@@ -9,7 +9,7 @@ import { forkBranch, lineage, mergeSnapshot, resolveMessages, visiblePages } fro
 import { ChatController } from "../src/controller.ts";
 import { makeAnchor, newChat, parseChat } from "../src/domain.ts";
 import type { Branch, Turn } from "../src/domain.ts";
-import { canvasProjection, conversationGraph, draftNodeId, graphProjection, pairGap, GraphViewport } from "../src/graph.ts";
+import { canvasProjection, conversationGraph, draftNodeId, edgeCurve, graphProjection, GraphViewport, headerHeight, headerWidth, pairGap } from "../src/graph.ts";
 import { MockProvider } from "../src/provider.ts";
 import type { Request, StreamEvent } from "../src/provider.ts";
 import { ChatStore } from "../src/storage.ts";
@@ -319,4 +319,20 @@ test("a paired turn is normalized and the merge draft becomes the next prompt on
   const next = addTurn(right, "next prompt", "answer");
   assert.equal(conversationGraph(controller.chat).edges.find(edge => edge.id === merge.id)?.to, next.user.id);
   await controller.dispose();
+});
+
+test("edge and viewport geometry use the rendered bounds of larger and moved cards", () => {
+  const chat = newChat();
+  const root = conversationGraph(chat).nodes[0];
+  assert.equal(root.width, headerWidth);
+  assert.equal(root.height, headerHeight);
+  const region = new GraphViewport([root]);
+  assert.deepEqual(region.query(root.x + root.width - 1, root.y + root.height - 1, root.x + root.width + 5, root.y + root.height + 5), [root]);
+  const upper = { x: 360, y: 10, width: 200, height: 86 };
+  const lower = { x: 50, y: 220, width: 200, height: 86 };
+  const card = edgeCurve(upper, lower, true, true, 1);
+  assert.deepEqual(card.first, { x: 360, y: 53 });
+  assert.deepEqual(card.last, { x: 250, y: 263 });
+  assert.ok(card.controlA.x < card.first.x && card.controlB.x > card.last.x);
+  assert.deepEqual(edgeCurve(upper, lower, false, false, 0.4).first, { x: 460, y: 53 });
 });

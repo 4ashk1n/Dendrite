@@ -66,6 +66,7 @@ export default class Dendrite extends Plugin {
   private unloaded = false;
   private unsubscribeChat?: () => void;
   private book?: ChatView;
+  private graphChatLeaf?: WorkspaceLeaf;
   private store?: ChatStore;
   private readonly preparing = new Set<string>();
   private auxiliary?: AbortController;
@@ -201,6 +202,25 @@ export default class Dendrite extends Plugin {
     if (view?.view instanceof ChatView) {
       view.view.ensureBook();
       if (branch) view.view.focusBranch(branch.id, anchor);
+    }
+  }
+
+  async openChatBeside(graph: WorkspaceLeaf, branch: Branch, anchor?: Anchor) {
+    if (this.unloaded) return;
+    await this.controller?.activate(branch);
+    const workspace = this.app.workspace;
+    const previous = this.book;
+    const side = this.graphChatLeaf && workspace.getLeavesOfType(viewType).includes(this.graphChatLeaf)
+      ? this.graphChatLeaf : workspace.createLeafBySplit(graph, "vertical");
+    if (previous && previous.leaf !== side) {
+      this.releaseBook(previous);
+      previous.leaf.detach();
+    }
+    const view = await this.openView(viewType, side);
+    if (view?.view instanceof ChatView) {
+      this.graphChatLeaf = view;
+      view.view.ensureBook();
+      view.view.focusBranch(branch.id, anchor);
     }
   }
 
