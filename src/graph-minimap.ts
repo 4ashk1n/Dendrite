@@ -57,14 +57,14 @@ export class GraphMinimap {
     this.offset = { x: (miniWidth - width * this.scale) / 2 - bounds.left * this.scale,
       y: (miniHeight - height * this.scale) / 2 - bounds.top * this.scale };
     const style = this.root.doc.defaultView?.getComputedStyle(this.root);
-    const colors = ["--color-purple", "--color-cyan", "--color-green"].map(key => style?.getPropertyValue(key).trim() || "#888");
+    const colors = ["--color-purple", "--color-cyan", "--color-green", "--color-yellow"].map(key => style?.getPropertyValue(key).trim() || "#888");
     // Merge markers that resolve to the same two-pixel cell. No card text or edges.
     const cells = new Map<number, number>();
     for (const node of nodes) {
       const x = Math.round((this.offset.x + (node.x + node.width / 2) * this.scale) / 2);
       const y = Math.round((this.offset.y + (node.y + node.height / 2) * this.scale) / 2);
       const key = y * miniWidth + x;
-      const kind = node.message ? node.message.role === "user" ? 1 : 2 : 0;
+      const kind = node.document ? 3 : node.message ? node.message.role === "user" ? 1 : 2 : 0;
       if (!cells.has(key) || kind === 0) cells.set(key, kind);
     }
     for (const [key, kind] of cells) {

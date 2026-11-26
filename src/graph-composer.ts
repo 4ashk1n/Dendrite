@@ -2,7 +2,7 @@ import { Component, MarkdownRenderer, setIcon } from "obsidian";
 import { ContextInspector } from "./context-view.ts";
 import type { ChatController } from "./controller.ts";
 import type { Branch, Point } from "./domain.ts";
-import type { ConversationNode } from "./graph.ts";
+import type { ConversationChatNode } from "./graph.ts";
 import { t } from "./i18n.ts";
 import type Dendrite from "./main.ts";
 import { safeMarkdown } from "./markdown.ts";
@@ -22,7 +22,7 @@ export class GraphComposer {
   private renderer?: Component;
 
   constructor(stage: HTMLElement, private readonly plugin: Dendrite, private readonly controller: ChatController,
-    readonly node: ConversationNode, readonly forks: boolean, send: (text: string) => void, close: () => void) {
+    readonly node: ConversationChatNode, readonly forks: boolean, send: (text: string) => void, close: () => void) {
     this.element = stage.createEl("section", { cls: "dendrite-node-composer", attr: { "aria-label": t("graphReply") } });
     const header = this.element.createDiv("dendrite-node-composer-header");
     header.createEl("strong", { text: node.branch.title });

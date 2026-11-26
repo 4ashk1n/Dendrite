@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { contextLimits, modes, scopedPath } from "./context-types.ts";
+import { contextDocumentPath, contextLimits, maxDocuments, modes, scopedPath } from "./context-types.ts";
 import type { ContextSettings, Summary } from "./context-types.ts";
 import { usagePurposes } from "./usage.ts";
 import type { TokenEstimate, UsageAttempt, UsageEvent } from "./usage.ts";
@@ -46,9 +46,11 @@ export type Branch = {
   context?: ContextSettings;
   summary?: Summary;
   learning?: { conceptId: string };
+  documents?: string[];
 };
 export type Scroll = { messageId?: string; offset: number; top: number };
 export type Point = { x: number; y: number };
+export type ContextDocument = Point & { id: string; path: string };
 export type NodeLayout = Point & { group?: string };
 export type Camera = Point & { scale: number };
 export type Chat = {
@@ -62,6 +64,7 @@ export type Chat = {
     nodes: Record<string, NodeLayout>;
     messageNodes?: Record<string, Point>;
     hideRootOnGraph?: boolean;
+    documents?: ContextDocument[];
     camera?: Camera;
   };
 };
@@ -265,7 +268,7 @@ export function parseChat(raw: string): Chat {
     for (const id of path) resolved.add(id);
   }
 
-  const { activation, scroll, nodes, messageNodes, hideRootOnGraph, camera } = result.ui;
+  const { activation, scroll, nodes, messageNodes, hideRootOnGraph, documents, camera } = result.ui;
   if (!activation.length || new Set(activation).size !== activation.length
     || activation.some(id => !byId.has(id))) throw new Error("Invalid activation");
   for (const [id, value] of Object.entries(scroll)) {
@@ -281,6 +284,22 @@ export function parseChat(raw: string): Chat {
     if (!byId.has(id) || !coordinate(x) || !coordinate(y) || (group !== undefined && typeof group !== "string")) {
       throw new Error("Invalid node layout");
     }
+  }
+  const documentIds = new Set<string>(), documentPaths = new Set<string>();
+  if (documents !== undefined) {
+    if (!Array.isArray(documents) || documents.length > maxDocuments) throw new Error("Invalid document nodes");
+    for (const entry of documents) {
+      const { id, path, x, y } = record(entry);
+      if (!isId(id) || !addId(id) || typeof path !== "string" || !contextDocumentPath(path)
+        || documentPaths.has(path) || !coordinate(x) || !coordinate(y)) throw new Error("Invalid document node");
+      documentIds.add(id);
+      documentPaths.add(path);
+    }
+  }
+  for (const branch of result.branches) {
+    const links = branch.documents;
+    if (links !== undefined && (!Array.isArray(links) || links.length > contextLimits.pins
+      || new Set(links).size !== links.length || links.some(id => !documentIds.has(id)))) throw new Error("Invalid document links");
   }
   if (hideRootOnGraph !== undefined && typeof hideRootOnGraph !== "boolean") throw new Error("Invalid visibility");
   if (messageNodes !== undefined) {

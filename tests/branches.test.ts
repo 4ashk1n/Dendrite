@@ -238,11 +238,13 @@ test("message canvas uses stable nodes, bounded viewport queries, and explicit c
   assert.ok(edges.some(edge => edge.from === first.assistant.id && edge.to === child.id));
   const viewport = new GraphViewport(nodes);
   const visible = viewport.query(0, 0, 500, 500);
-  assert.equal(visible.length, 6);
+  assert.equal(visible.length, 8);
   assert.deepEqual(new Set(visible.map(node => node.id)),
     new Set(nodes.filter(node => node.x <= 500 && node.y <= 500).map(node => node.id)));
   assert.equal(nodes[1].x, nodes[0].x);
   assert.ok(nodes[1].y > nodes[0].y);
+  assert.ok(nodes[2].y - nodes[1].y < nodes[3].y - nodes[2].y);
+  assert.equal(edges.find(edge => edge.to === first.assistant.id)?.kind, "reply");
   assert.ok(nodes.at(-3)!.x > nodes[0].x);
   assert.equal(nodes.at(-3)!.y, nodes[2].y);
   assert.equal(viewport.query(-2000, -1000, -100, -50).length, 0);

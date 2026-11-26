@@ -1,11 +1,14 @@
 import { ItemView, Notice } from "obsidian";
 import type { WorkspaceLeaf } from "obsidian";
 import { actionButton, MergeDialog, TextDialog } from "./branch-dialogs.ts";
+import { DocumentPicker, DocumentPreview } from "./document-picker.ts";
+import { documentImportLimit } from "./documents.ts";
+import { contextDocumentPath } from "./context-types.ts";
 import { makeAnchor } from "./domain.ts";
 import type { Branch, Camera, Message, Point } from "./domain.ts";
 import { GraphComposer } from "./graph-composer.ts";
 import { GraphMinimap } from "./graph-minimap.ts";
-import { conversationGraph, graphBounds, GraphViewport } from "./graph.ts";
+import { branchPalette, conversationGraph, graphBounds, GraphViewport, nodeHeight, nodeWidth } from "./graph.ts";
 import type { ConversationEdge, ConversationNode } from "./graph.ts";
 import { t } from "./i18n.ts";
 import type Dendrite from "./main.ts";
@@ -28,6 +31,7 @@ export class GraphView extends ItemView {
   private sectionColors = new Map<string, number>();
   private connection?: { source: string; pointer?: Point; target?: string };
   private wireHint!: HTMLElement;
+  private draggedVaultPath?: string;
   private frame?: number;
   private nodes = new Map<string, ConversationNode>();
   private index?: GraphViewport;
@@ -84,12 +88,26 @@ export class GraphView extends ItemView {
     iconButton(zoom, "plus", t("graphZoomIn"), () => this.zoom(1.25, this.center()));
     iconButton(zoom, "maximize", t("graphFit"), () => this.fit());
     const tools = shell.createDiv("dendrite-graph-floating dendrite-graph-tools");
+    const upload = tools.createEl("input", { attr: { type: "file", multiple: "",
+      accept: ".md,.txt,.csv,.tsv,.json,.yaml,.yml,.xml,.log" } });
+    upload.hidden = true;
+    upload.addEventListener("change", () => {
+      void this.importFiles(Array.from(upload.files ?? []), this.worldCenter());
+      upload.value = "";
+    }, { signal });
+    menuButton(tools, "file-plus-2", t("documents"), () => [
+      { icon: "folder-open", label: t("documentPick"), description: this.plugin.documents?.folder ?? "",
+        disabled: !this.plugin.documents, run: () => this.pickDocument() },
+      { icon: "upload", label: t("documentImport"), description: t("documentImportHint"),
+        disabled: !this.plugin.documents, run: () => upload.click() },
+    ], { signal });
+    this.installDocumentDrop(signal);
     this.nodeTools = menuButton(tools, "scan", t("graphNodeActions"), () => this.nodeActions(), { signal });
     const legend = shell.createDiv("dendrite-legend");
     legend.hidden = true;
     legend.createEl("strong", { text: t("graphLegend") });
     const items = legend.createDiv();
-    for (const [kind, name] of [["branch", "branch"], ["revision", "revisionEdge"], ["merge", "mergeEdge"]] as const) {
+    for (const [kind, name] of [["branch", "branch"], ["revision", "revisionEdge"], ["merge", "mergeEdge"], ["document", "document"]] as const) {
       items.createSpan({ cls: "dendrite-edge-key edge-" + kind, text: t(name) });
     }
     menuButton(tools, "ellipsis", t("graphTools"), () => [
@@ -218,12 +236,129 @@ export class GraphView extends ItemView {
     this.schedulePaint();
   }
 
+  private worldCenter() {
+    const camera = this.camera ?? { x: 0, y: 0, scale: 1 };
+    const center = this.center();
+    return { x: (center.x - camera.x) / camera.scale - 100, y: (center.y - camera.y) / camera.scale - 43 };
+  }
+
+  private pickDocument() {
+    const documents = this.plugin.documents;
+    if (!documents) return;
+    this.plugin.showModal(new DocumentPicker(this.app, documents, file => {
+      void this.addVaultDocument(file.path, this.worldCenter());
+    }));
+  }
+
+  private installDocumentDrop(signal: AbortSignal) {
+    const doc = this.stage.doc;
+    doc.addEventListener("dragstart", event => {
+      const path = (event.target as HTMLElement).closest<HTMLElement>(".nav-file-title[data-path]")?.dataset.path;
+      this.draggedVaultPath = path && this.app.vault.getFileByPath(path) ? path : undefined;
+    }, { signal, capture: true });
+    doc.addEventListener("dragend", () => {
+      this.draggedVaultPath = undefined;
+      this.stage.classList.remove("is-document-drop");
+    }, { signal });
+    this.stage.addEventListener("dragover", event => {
+      const types = event.dataTransfer?.types ?? [];
+      if (!this.draggedVaultPath && !types.some(type => ["Files", "text/uri-list", "text/plain"].includes(type))) return;
+      event.preventDefault();
+      if (event.dataTransfer) event.dataTransfer.dropEffect = "copy";
+      this.stage.classList.add("is-document-drop");
+    }, { signal });
+    this.stage.addEventListener("dragleave", event => {
+      if (!(event.relatedTarget instanceof Node) || !this.stage.contains(event.relatedTarget)) {
+        this.stage.classList.remove("is-document-drop");
+      }
+    }, { signal });
+    this.stage.addEventListener("drop", event => {
+      this.stage.classList.remove("is-document-drop");
+      if (!event.dataTransfer || !this.camera) return;
+      const file = this.draggedVaultPath ?? this.vaultDropPath(event.dataTransfer);
+      this.draggedVaultPath = undefined;
+      const files = Array.from(event.dataTransfer.files);
+      if (!file && !files.length) return;
+      event.preventDefault();
+      event.stopPropagation();
+      const position = this.worldPoint(event);
+      const branch = this.targetAt(event)?.branch;
+      if (file) void this.addVaultDocument(file, position, branch);
+      else void this.importFiles(files, position, branch);
+    }, { signal });
+  }
+
+  private vaultDropPath(data: DataTransfer) {
+    const plain = (data.getData("text/uri-list") || data.getData("text/plain")).trim();
+    if (!plain || plain.length > 2_048) return;
+    if (this.app.vault.getFileByPath(plain)) return plain;
+    if (plain.startsWith("obsidian://open?")) {
+      const uri = new URL(plain);
+      const name = uri.searchParams.get("vault");
+      const file = uri.searchParams.get("file");
+      if ((!name || name === this.app.vault.getName()) && file) return this.app.vault.getFileByPath(file)?.path;
+    }
+    const link = /^!?\[\[([^|\]#]+)(?:[^\]]*)\]\]$/u.exec(plain)?.[1];
+    if (link) return this.app.metadataCache.getFirstLinkpathDest(link, "")?.path;
+  }
+
+  private async addVaultDocument(path: string, position: Point, branch?: Branch) {
+    try {
+      const imported = await this.plugin.documents?.addFromVault(path);
+      if (imported) this.addDocumentCard(imported, position, branch);
+    } catch {
+      new Notice(t("documentFailed"));
+    }
+  }
+
+  private async importFiles(files: File[], position: Point, branch?: Branch) {
+    const documents = this.plugin.documents;
+    if (!documents) return;
+    let offset = 0;
+    for (const file of files.slice(0, 20)) {
+      try {
+        if (file.size > documentImportLimit || !contextDocumentPath(file.name)) throw new Error("Unsupported file");
+        const path = await documents.import(file.name, new Uint8Array(await file.arrayBuffer()));
+        this.addDocumentCard(path, { x: position.x + offset, y: position.y + offset }, branch);
+        offset += 26;
+      } catch {
+        new Notice(t("documentFailed") + " · " + file.name);
+      }
+    }
+  }
+
+  private addDocumentCard(path: string, position: Point, branch?: Branch) {
+    const controller = this.plugin.controller;
+    if (!controller || this.listeners?.signal.aborted) return;
+    const target = branch && this.nodes.get(branch.id);
+    const x = this.coordinate(target ? target.x - nodeWidth - 42 : position.x - 16);
+    let y = this.coordinate(target?.y ?? position.y - 16);
+    for (let attempt = 0; this.index && attempt < 100; attempt++) {
+      if (!this.index.query(x - 12, y - 12, x + nodeWidth + 12, y + nodeHeight + 12).length) break;
+      y = this.coordinate(y + nodeHeight + 24);
+    }
+    const node = controller.addDocument(path, { x, y });
+    if (branch) controller.setDocumentLink(branch, node.id, true);
+    this.select(node.id);
+  }
+
+  private openDocument(path: string) {
+    const documents = this.plugin.documents;
+    const document = this.plugin.controller?.chat.ui.documents?.find(item => item.path === path);
+    if (!documents?.accepts(path) || !document) { new Notice(t("documentUnavailable")); return; }
+    const file = this.app.vault.getFileByPath(path);
+    if (file?.extension === "md") void this.app.workspace.getLeaf("tab").openFile(file);
+    else this.plugin.showModal(new DocumentPreview(this.app, documents, document));
+  }
+
   private makeCard(node: ConversationNode) {
-    const { branch, id, message } = node;
-    const title = message ? t(message.role === "user" ? "you" : "assistant") : branch.title;
-    const body = message ? message.content.slice(0, 160).replace(/\s+/gu, " ") : node.group;
+    const { branch, id, message, document } = node;
+    const title = document ? document.path.split("/").at(-1)! : message ? t(message.role === "user" ? "you" : "assistant") : branch.title;
+    const body = document?.path ?? (message ? message.content.slice(0, 160).replace(/\s+/gu, " ") : node.group);
     const card = this.scene.createDiv("dendrite-graph-card");
     card.dataset.graphBranch = id;
+    const palette = branch && branchPalette[(this.sectionColors.get(branch.id) ?? 0) % branchPalette.length];
+    card.style.setProperty("--dendrite-card-hue", palette ? "var(" + palette[0] + ")" : "var(--color-yellow)");
     card.style.width = node.width + "px";
     card.style.height = node.height + "px";
     const button = actionButton(card, "", () => {
@@ -231,7 +366,7 @@ export class GraphView extends ItemView {
       if (this.connection) this.completeLink(node);
       else this.select(id);
     });
-    button.className = "dendrite-graph-node is-" + (message?.role ?? "chat");
+    button.className = "dendrite-graph-node is-" + (document ? "document" : message?.role ?? "chat");
     button.createEl("strong", { text: title });
     button.createEl("small", { cls: "dendrite-graph-preview", text: body || "" });
     labelAction(button, body ? title + " · " + body : title);
@@ -239,13 +374,16 @@ export class GraphView extends ItemView {
       if (!(event.target as HTMLElement).closest(".dendrite-graph-card-tools,.dendrite-graph-port")) this.openComposer(id);
     });
     const actions = card.createDiv("dendrite-graph-card-tools");
-    iconButton(actions, "message-square-plus", t("graphReply"), () => this.openComposer(id));
-    if (!message) {
+    if (document) {
+      iconButton(actions, "file-text", t("documentOpen"), () => this.openDocument(document.path));
+      iconButton(actions, "x", t("documentRemove"), () => this.plugin.controller?.removeDocument(document));
+    } else iconButton(actions, "message-square-plus", t("graphReply"), () => this.openComposer(id));
+    if (branch && !message) {
       const controller = this.plugin.controller;
       const hidden = branch.archived || (controller?.root === branch && controller.chat.ui.hideRootOnGraph);
       iconButton(actions, hidden ? "archive-restore" : "x", t(hidden ? "restoreBranch" : "graphRemove"), () => this.removeOrRestore(branch, !!hidden));
     }
-    if (!branch.archived && this.sourceMessage(node)) {
+    if (document || (!branch.archived && this.sourceMessage(node))) {
       iconButton(card, "arrow-right", t("graphWire"), () => {
         if (Date.now() >= this.ignoreClick) this.startLink(node);
       }, { cls: "dendrite-graph-port" });
@@ -273,6 +411,7 @@ export class GraphView extends ItemView {
     const node = this.nodes.get(id);
     const controller = this.plugin.controller;
     if (!node || !controller) return;
+    if (node.document) { this.openDocument(node.document.path); return; }
     if (node.branch.archived) { this.navigate(id); return; }
     if (this.composer?.node.id === id) { this.composer.focus(); return; }
     this.closeComposer(false);
@@ -341,7 +480,7 @@ export class GraphView extends ItemView {
   }
 
   private sourceMessage(node: ConversationNode): Message | undefined {
-    const last = node.branch.turns.at(-1);
+    const last = node.branch?.turns.at(-1);
     const message = node.message ?? (last?.assistant.status === "complete" ? last.assistant : last?.user);
     return message && (message.role === "user" || message.status !== "streaming") && message.content.trim() ? message : undefined;
   }
@@ -349,6 +488,7 @@ export class GraphView extends ItemView {
   private startLink(node: ConversationNode) {
     if (this.connection?.source === node.id) { this.cancelLink(); return; }
     this.connection = { source: node.id };
+    this.wireHint.querySelector("[role=status]")?.setText(t(node.document ? "documentLinkHint" : "graphWireHelp"));
     this.wireHint.hidden = false;
     this.stage.classList.add("is-wiring");
     this.select(node.id);
@@ -365,8 +505,21 @@ export class GraphView extends ItemView {
     const source = this.connection && this.nodes.get(this.connection.source);
     this.cancelLink();
     const controller = this.plugin.controller;
-    const message = source && this.sourceMessage(source);
-    if (!controller || !source || !message) return;
+    if (!controller || !source) return;
+    if (source.document) {
+      if (!target?.branch) { new Notice(t("documentLinkHint")); return; }
+      try {
+        if (target.branch.archived) throw new Error("Archived branch");
+        controller.setDocumentLink(target.branch, source.id, true);
+        this.select(target.id);
+      } catch {
+        new Notice(t("documentFailed"));
+      }
+      return;
+    }
+    if (target?.document) { new Notice(t("documentLinkHint")); return; }
+    const message = this.sourceMessage(source);
+    if (!message) return;
     try {
       if (!target) {
         if (!point) return;
@@ -401,7 +554,16 @@ export class GraphView extends ItemView {
     const node = this.selectedId && this.nodes.get(this.selectedId);
     const controller = this.plugin.controller;
     if (!node || !controller) return [];
-    const { branch, message } = node;
+    const { branch, message, document } = node;
+    if (document) {
+      const selected = controller.selected;
+      return [
+        { icon: "file-text", label: t("documentOpen"), run: () => this.openDocument(document.path) },
+        { icon: "link", label: t("documentAttach") + " · " + selected.title, disabled: !!selected.documents?.includes(document.id),
+          run: () => { this.startLink(node); this.completeLink(this.nodes.get(selected.id)); } },
+        { icon: "x", label: t("documentRemove"), description: t("documentRemoveHint"), run: () => controller.removeDocument(document) },
+      ];
+    }
     const actions: MenuAction[] = [
       { icon: "message-square-plus", label: t("graphReply"), description: t("graphReplyHint"), run: () => this.openComposer(node.id) },
       { icon: "arrow-up-right", label: t("graphOpen"), description: t("graphOpenHint"), run: () => this.navigate() },
@@ -420,11 +582,17 @@ export class GraphView extends ItemView {
         description: t("graphShowArchivedHint"), run: () => this.removeOrRestore(branch, !!hidden) });
       actions.push({ icon: "group", label: t("graphGroup"), description: t("graphGroupHint"), run: () => this.editGroup(node) });
       for (const edge of this.links.get(node.id) ?? []) {
-        if (edge.to !== node.id || edge.kind === "message") continue;
+        if (edge.to !== node.id || edge.kind === "message" || edge.kind === "reply") continue;
+        if (edge.kind === "document") {
+          const document = this.nodes.get(edge.from)?.document;
+          if (document) actions.push({ icon: "unlink", label: t("documentDetach") + " · " + document.path.split("/").at(-1),
+            disabled: branch.archived, run: () => controller.setDocumentLink(branch, document.id, false) });
+          continue;
+        }
         const source = this.nodes.get(edge.from);
         actions.push({
           icon: edge.detached ? "link" : "unlink",
-          label: t(edge.detached ? "attachContext" : "detachContext") + " · " + (source?.branch.title ?? ""),
+          label: t(edge.detached ? "attachContext" : "detachContext") + " · " + (source?.branch?.title ?? ""),
           description: t(edge.path ? "mergeContextPath" : edge.kind === "merge" ? "mergeSnapshot" : "branch"),
           disabled: branch.archived,
           run: () => controller.setContextLink(branch, edge.kind === "merge" ? edge.id : "parent", !!edge.detached),
@@ -437,15 +605,18 @@ export class GraphView extends ItemView {
   private navigate(id = this.selectedId) {
     const node = id && this.nodes.get(id);
     if (!node) return;
+    if (node.document) { this.openDocument(node.document.path); return; }
     const { branch, message } = node;
     const anchor = message && !(message.role === "assistant" && message.status === "streaming") ? makeAnchor(message) : undefined;
     void this.plugin.openChat(branch, anchor);
   }
 
   private editGroup(node: ConversationNode) {
+    if (!node.branch) return;
+    const branch = node.branch;
     this.plugin.showModal(new TextDialog(this.app, t("graphGroup"), node.group ?? "", value => {
       const current = this.nodes.get(node.id) ?? node;
-      this.plugin.controller?.setNode(current.branch, { x: current.x, y: current.y, group: value.trim() || undefined });
+      this.plugin.controller?.setNode(branch, { x: current.x, y: current.y, group: value.trim() || undefined });
     }));
   }
 
@@ -522,15 +693,14 @@ export class GraphView extends ItemView {
     const style = this.stage.doc.defaultView!.getComputedStyle(this.stage);
     const themed = (color: string, fallback: string) => style.getPropertyValue(color).trim() || fallback;
     const muted = themed("--text-muted", "#777");
-    const colors = { branch: themed("--color-cyan", "#0395a5"), revision: themed("--color-purple", "#8658c8"),
-      merge: themed("--color-orange", "#cc7620"), message: muted };
+    const palette = branchPalette.map(([variable, fallback]) => themed(variable, fallback));
+    const colors = { branch: palette[1], revision: palette[0], merge: palette[3], message: muted,
+      reply: muted, document: themed("--color-yellow", "#a97825") };
     const point = (node: ConversationNode, dx = 0, dy = 0) => ({
       x: x + (node.x + node.width * (1 + dx) / 2) * scale,
       y: y + (node.y + node.height * (1 + dy) / 2) * scale,
     });
-    if (scale >= 0.34) this.paintSections(context, visible, camera, [
-      colors.revision, colors.branch, themed("--color-green", "#3b9f5e"), colors.merge,
-    ]);
+    if (scale >= 0.34) this.paintSections(context, visible, camera, palette);
     if (scale >= 0.45) {
       context.strokeStyle = themed("--background-modifier-border", "#555");
       context.fillStyle = muted;
@@ -545,7 +715,6 @@ export class GraphView extends ItemView {
         context.fillText(group.label, gx + 10, gy + 16, Math.max(1, gw - 20));
       }
     }
-    const green = themed("--color-green", "#3b9f5e");
     const drawn = new Set<string>();
     for (const [id] of visible) {
       for (const edge of this.links.get(id) ?? []) {
@@ -562,7 +731,7 @@ export class GraphView extends ItemView {
         const bend = Math.min(108, Math.hypot(last.x - first.x, last.y - first.y) * 0.44);
         context.strokeStyle = edge.detached ? muted : colors[edge.kind];
         context.globalAlpha = edge.detached ? 0.34 : 0.82;
-        context.setLineDash(edge.detached ? [2, 5] : edge.kind === "merge" && !edge.path ? [6, 4] : []);
+        context.setLineDash(edge.detached ? [2, 5] : (edge.kind === "merge" && !edge.path) || edge.kind === "document" ? [6, 4] : []);
         context.beginPath();
         context.moveTo(first.x, first.y);
         context.bezierCurveTo(first.x + bend * normal.x, first.y + bend * normal.y,
@@ -585,10 +754,10 @@ export class GraphView extends ItemView {
       if (detailed.has(id)) continue;
       const center = point(node);
       const size = id === this.selectedId ? 7 : 4;
-      context.fillStyle = !node.message ? colors.revision : node.message.role === "user" ? colors.branch
-        : green;
+      context.fillStyle = node.document ? colors.document : palette[(this.sectionColors.get(node.branch.id) ?? 0) % palette.length];
       context.beginPath();
-      if (!node.message) context.rect(center.x - size, center.y - size, 2 * size, 2 * size);
+      if (node.document) context.roundRect(center.x - size * 0.75, center.y - size, size * 1.5, size * 2, 1);
+      else if (!node.message) context.rect(center.x - size, center.y - size, 2 * size, 2 * size);
       else if (node.message.role === "user") {
         context.moveTo(center.x, center.y - size);
         context.lineTo(center.x + size, center.y);
@@ -615,36 +784,53 @@ export class GraphView extends ItemView {
 
   private paintSections(ctx: CanvasRenderingContext2D, visible: Map<string, ConversationNode>, camera: Camera, colors: string[]) {
     const sections = new Map<string, Path2D>();
-
+    const pairs = new Map<string, Path2D>();
+    const layer = (map: Map<string, Path2D>, id: string) => {
+      let path = map.get(id);
+      if (!path) map.set(id, path = new Path2D());
+      return path;
+    };
+    const frame = (path: Path2D, node: ConversationNode, margin: number) =>
+      path.roundRect(node.x - margin, node.y - margin, node.width + 2 * margin, node.height + 2 * margin, 21);
+    const join = (path: Path2D, a: ConversationNode, b: ConversationNode, width: number) => {
+      const ax = a.x + a.width / 2, ay = a.y + a.height / 2;
+      const bx = b.x + b.width / 2, by = b.y + b.height / 2;
+      const length = Math.hypot(bx - ax, by - ay);
+      if (length < 1) return;
+      const nx = (by - ay) / length * width, ny = (ax - bx) / length * width;
+      const midX = (ax + bx) / 2, midY = (ay + by) / 2;
+      path.moveTo(ax + nx, ay + ny);
+      path.quadraticCurveTo(midX + nx * 0.66, midY + ny * 0.66, bx + nx, by + ny);
+      path.lineTo(bx - nx, by - ny);
+      path.quadraticCurveTo(midX - nx * 0.66, midY - ny * 0.66, ax - nx, ay - ny);
+      path.closePath();
+    };
     for (const node of visible.values()) {
-      let path = sections.get(node.branch.id);
-      if (!path) sections.set(node.branch.id, path = new Path2D());
-      const margin = 13;
-      path.roundRect(node.x - margin, node.y - margin, node.width + 2 * margin, node.height + 2 * margin, 24);
+      if (!node.branch) continue;
+      const id = node.branch.id;
+      const section = layer(sections, id);
+      frame(section, node, 11);
       for (const edge of this.links.get(node.id) ?? []) {
-        if (edge.kind !== "message" || edge.from !== node.id) continue;
+        if ((edge.kind !== "message" && edge.kind !== "reply") || edge.from !== node.id) continue;
         const next = visible.get(edge.to);
         if (!next) continue;
-        const ax = node.x + node.width / 2, ay = node.y + node.height / 2;
-        const bx = next.x + next.width / 2, by = next.y + next.height / 2;
-        const length = Math.hypot(bx - ax, by - ay);
-        if (length < 1) continue;
-        const nx = (by - ay) / length * 29, ny = (ax - bx) / length * 29;
-        const midX = (ax + bx) / 2, midY = (ay + by) / 2;
-        path.moveTo(ax + nx, ay + ny);
-        path.quadraticCurveTo(midX + nx * 0.38, midY + ny * 0.38, bx + nx, by + ny);
-        path.lineTo(bx - nx, by - ny);
-        path.quadraticCurveTo(midX - nx * 0.38, midY - ny * 0.38, ax - nx, ay - ny);
-        path.closePath();
+        if (edge.kind === "reply") {
+          const pair = layer(pairs, id);
+          frame(pair, node, 6);
+          frame(pair, next, 6);
+          join(pair, node, next, 83);
+        } else join(section, node, next, 22);
       }
     }
     ctx.save();
     ctx.translate(camera.x, camera.y);
     ctx.scale(camera.scale, camera.scale);
-    ctx.globalAlpha = 0.14;
-    for (const [id, path] of sections) {
-      ctx.fillStyle = colors[(this.sectionColors.get(id) ?? 0) % colors.length];
-      ctx.fill(path);
+    for (const [paths, alpha] of [[sections, 0.10], [pairs, 0.19]] as const) {
+      ctx.globalAlpha = alpha;
+      for (const [id, path] of paths) {
+        ctx.fillStyle = colors[(this.sectionColors.get(id) ?? 0) % colors.length];
+        ctx.fill(path);
+      }
     }
     ctx.restore();
   }
@@ -749,7 +935,8 @@ export class GraphView extends ItemView {
       if (save && node) {
         const position = { x: this.coordinate(drag.point.x), y: this.coordinate(drag.point.y) };
         this.select(drag.id);
-        if (node.message) this.plugin.controller?.setMessageNode(node.id, position);
+        if (node.document) this.plugin.controller?.setDocumentPosition(node.document, position);
+        else if (node.message) this.plugin.controller?.setMessageNode(node.id, position);
         else this.plugin.controller?.setNode(node.branch, { ...position, group: node.group });
       } else this.schedulePaint();
     } else {

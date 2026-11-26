@@ -1,4 +1,4 @@
-import type { Branch, Chat, Message, Point } from "./domain.ts";
+import type { Branch, Chat, ContextDocument, Message, Point } from "./domain.ts";
 import { safeMarkdown } from "./markdown.ts";
 
 export const nodeWidth = 200;
@@ -67,9 +67,16 @@ export function graphProjection(chat: Chat) {
   return { nodes, edges, groups: [...groupsByLabel.values()] };
 }
 
-export type ConversationNode = GraphNode & { id: string; message?: Message };
+export type ConversationChatNode = GraphNode & { id: string; message?: Message; document?: undefined };
+export type ConversationNode = ConversationChatNode | (Point & {
+  id: string; width: number; height: number; document: ContextDocument; branch?: undefined; message?: undefined; group?: undefined;
+});
+export const branchPalette = [
+  ["--color-purple", "#8658c8"], ["--color-cyan", "#0395a5"],
+  ["--color-green", "#3b9f5e"], ["--color-orange", "#cc7620"],
+] as const;
 export type ConversationEdge = Omit<GraphEdge, "kind"> & {
-  kind: GraphEdge["kind"] | "message"; detached?: boolean; path?: boolean;
+  kind: GraphEdge["kind"] | "message" | "reply" | "document"; detached?: boolean; path?: boolean;
 };
 
 /** Fixed-size cards form sorted lanes, so pan and zoom only visit intersecting ranges. */
@@ -115,7 +122,7 @@ export function conversationGraph(chat: Chat, showArchived = false) {
   const nodes: ConversationNode[] = [];
   const edges: ConversationEdge[] = [];
   const points = new Map<string, Point>();
-  const sections = new Map<string, ConversationNode[]>();
+  const sections = new Map<string, ConversationChatNode[]>();
   const children = new Map<string | undefined, GraphNode[]>();
   for (const node of base.nodes) {
     const siblings = children.get(node.branch.parentId) ?? [];
@@ -135,14 +142,15 @@ export function conversationGraph(chat: Chat, showArchived = false) {
     nextLane = lane + 320;
     const header = { ...node, id: branch.id, x: saved?.x ?? lane, y: saved?.y ?? anchor?.y ?? 0 };
     columns.set(branch.id, header.x);
-    const section: ConversationNode[] = [header];
+    const section: ConversationChatNode[] = [header];
     let previous = branch.id;
-    for (const turn of branch.turns) {
+    for (const [turnIndex, turn] of branch.turns.entries()) {
       for (const message of [turn.user, turn.assistant]) {
-        const point = chat.ui.messageNodes?.[message.id] ?? { x: header.x, y: header.y + section.length * 130 };
+        const point = chat.ui.messageNodes?.[message.id] ?? { x: header.x,
+          y: header.y + 130 + turnIndex * 232 + (message.role === "assistant" ? 100 : 0) };
         section.push({ ...header, ...point, id: message.id, message });
         points.set(message.id, point);
-        edges.push({ id: "next-" + message.id, from: previous, to: message.id, kind: "message" });
+        edges.push({ id: "next-" + message.id, from: previous, to: message.id, kind: message.role === "assistant" ? "reply" : "message" });
         previous = message.id;
       }
     }
@@ -156,6 +164,13 @@ export function conversationGraph(chat: Chat, showArchived = false) {
     for (const merge of branch.merges) edges.push({
       id: merge.id, from: merge.anchor.messageId, to: branch.id, kind: "merge", detached: merge.detached, path: merge.mode === "path",
     });
+  }
+  const documents = chat.ui.documents ?? [];
+  for (const document of documents) nodes.push({ ...document, document, width: nodeWidth, height: nodeHeight });
+  for (const branch of chat.branches) {
+    for (const id of branch.documents ?? []) {
+      edges.push({ id: "document-" + id + "-" + branch.id, from: id, to: branch.id, kind: "document" });
+    }
   }
   const ids = new Set(nodes.map(node => node.id));
   const groups = new Set(nodes.flatMap(node => node.group ? [node.group] : []));
@@ -180,7 +195,7 @@ function canvasText(text: string): string {
 }
 
 export function canvasProjection(chat: Chat, labels: Record<GraphEdge["kind"], string>, messages?: { user: string; assistant: string }) {
-  const bounds = ({ x, y, width, height }: GraphNode | GraphGroup) =>
+  const bounds = ({ x, y, width, height }: Pick<GraphNode, "x" | "y" | "width" | "height">) =>
     ({ x: Math.round(x), y: Math.round(y), width: Math.round(width), height: Math.round(height) });
   if (messages) {
     const graph = conversationGraph(chat);
@@ -188,12 +203,13 @@ export function canvasProjection(chat: Chat, labels: Record<GraphEdge["kind"], s
       nodes: [...graph.groups.map(group => ({ id: group.id, type: "group", ...bounds(group), label: group.label })),
         ...graph.nodes.map(node => ({
         id: node.id, type: "text", ...bounds(node),
-        text: node.message ? messages[node.message.role] + "\n\n" + canvasText(node.message.content.slice(0, 160))
+        text: node.document ? canvasText(node.document.path) : node.message ? messages[node.message.role] + "\n\n" + canvasText(node.message.content.slice(0, 160))
           : canvasText(node.branch.title),
         }))],
       edges: graph.edges.filter(edge => !edge.detached).map(edge => ({
         id: edge.id, fromNode: edge.from, toNode: edge.to, toEnd: "arrow",
-        ...(edge.kind === "message" ? {} : { label: labels[edge.kind], color: { branch: "5", revision: "6", merge: "2" }[edge.kind] }),
+        ...(edge.kind === "message" || edge.kind === "reply" ? {} : edge.kind === "document" ? { color: "3" }
+            : { label: labels[edge.kind], color: { branch: "5", revision: "6", merge: "2" }[edge.kind] }),
       })),
     };
   }

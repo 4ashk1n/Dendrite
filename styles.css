@@ -609,9 +609,24 @@
 
 .dendrite-graph-ink { position: absolute; inset: 0; width: 100%; height: 100%; }
 .dendrite button.dendrite-graph-node { align-content: start; text-align: start; }
-.dendrite button.dendrite-graph-node.is-chat { border-inline-start: 3px solid var(--color-purple); }
-.dendrite button.dendrite-graph-node.is-user { border-inline-start: 3px solid var(--color-cyan); }
-.dendrite button.dendrite-graph-node.is-assistant { border-inline-start: 3px solid var(--color-green); }
+.dendrite .dendrite-graph-card > button.dendrite-graph-node {
+  --d-card-color: color-mix(in srgb, var(--d-bg) 78%, var(--dendrite-card-hue));
+  background: var(--d-card-color);
+  border-color: color-mix(in srgb, var(--d-card-color) 71%, var(--dendrite-card-hue));
+}
+.dendrite .dendrite-graph-card > button.dendrite-graph-node.is-user {
+  background: color-mix(in srgb, var(--d-card-color) 86%, white);
+}
+.theme-light .dendrite .dendrite-graph-card > button.dendrite-graph-node.is-user {
+  background: color-mix(in srgb, var(--d-card-color) 46%, var(--d-bg));
+}
+.dendrite .dendrite-graph-card > button.dendrite-graph-node.is-chat {
+  background: color-mix(in srgb, var(--d-bg) 67%, var(--dendrite-card-hue));
+}
+.dendrite-graph-stage.is-document-drop {
+  box-shadow: inset 0 0 0 2px var(--color-yellow);
+}
+.edge-document { --edge-color: var(--color-yellow); }
 .dendrite-graph-preview {
   display: -webkit-box;
   -webkit-box-orient: vertical;
@@ -748,3 +763,5 @@
   .dendrite-node-composer { animation: none; }
   .dendrite .dendrite-graph-card .dendrite-graph-port { transition: none; }
 }
+
+.dendrite-document-preview { max-height: 60vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }

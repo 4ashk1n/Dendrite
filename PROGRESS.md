@@ -34,3 +34,9 @@ Earlier host checks covered knowledge undo, scoped reads, exact dispatch, native
 - The canvas now has a single node-anchored composer and supports direct pointer connections, movable prompts and replies, and a lightweight minimap. The default layout flows down, with branches to the right. Sections follow the positions of their cards.
 - Message positions and graph visibility are optional schema 2 UI fields. Removing a descendant archives it with undo. Removing the root hides its section while preserving the active book and messages.
 - Checks on 2026-11-26: typecheck, lint, build, and all 40 tests. Obsidian with Mock verified real pointer drags, both arrow targets, the inline Markdown reply, undo, minimap navigation, and restored state after reload. Narrow layout and reduced motion were also checked. Screenshots are in dist/canvas-preview/.
+
+## Context documents and paired cards
+
+- Sources is a local subfolder under the history directory. Text files are selectable or droppable as movable nodes. Explicit document edges attach bounded text excerpts to one chat through the existing planner. Removing a node preserves the source file.
+- Chat cards share a branch hue, prompts are lighter, and replies share a contour with their prompts. Existing viewport filtering and minimap remain in use.
+- Checks on 2026-11-26: typecheck, lint, 42 tests, build. Isolated Obsidian verified drag and drop from the file explorer and file payloads, attach and detach, exact context, reload and both themes. Screenshots are in dist/documents-preview/.

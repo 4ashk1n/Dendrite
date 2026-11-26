@@ -50,10 +50,14 @@ export class ChatStore {
     return path;
   }
 
-  async agentDirectory(): Promise<string> {
-    const nested = new ChatStore(this.vault, [...this.parts, "Agent"].join("/"));
+  agentDirectory() { return this.subdirectory("Agent"); }
+
+  documentDirectory() { return this.subdirectory("Sources"); }
+
+  private async subdirectory(name: "Agent" | "Sources"): Promise<string> {
+    const nested = new ChatStore(this.vault, [...this.parts, name].join("/"));
     const path = await nested.directory(true);
-    if (!path) throw new Error("Missing agent directory");
+    if (!path) throw new Error("Missing storage subdirectory");
     return path;
   }
 

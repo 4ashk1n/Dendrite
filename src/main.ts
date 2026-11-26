@@ -4,6 +4,7 @@ import { FileSystemAdapter, Modal, Notice, Plugin, PluginSettingTab, Setting } f
 import type { App, Vault, WorkspaceLeaf } from "obsidian";
 import { CodexProvider, ExternalProvider, externalConnection } from "./additional-providers.ts";
 import type { ExternalConnection } from "./additional-providers.ts";
+import { ContextDocuments } from "./documents.ts";
 import { ChatController } from "./controller.ts";
 import { anchoredMessage, isId, makeAnchor, record } from "./domain.ts";
 import type { Anchor, Branch, Turn } from "./domain.ts";
@@ -41,6 +42,7 @@ export default class Dendrite extends Plugin {
   concurrency = 2;
   controller?: ChatController;
   memory?: MemoryVault;
+  documents?: ContextDocuments;
   storageFailed = false;
   readonly mock = new MockProvider();
   readonly live: ChatGptProvider = new ChatGptProvider(signal => this.auth.accessToken(signal));
@@ -117,6 +119,8 @@ export default class Dendrite extends Plugin {
       if (this.unloaded) return;
       this.store = store;
       this.controller = new ChatController(chat, store, undefined, this.concurrency);
+      const documents = this.documents = new ContextDocuments(adapter.getBasePath(), this.folder.trim(), store);
+      void documents.ensure().catch(() => new Notice(t("documentFolderFailed")));
       const memory = this.memory = new MemoryVault(this.app, adapter.getBasePath(), this.folder.trim());
       this.registerEvent(this.app.metadataCache.on("changed", file => memory.indexChanged(file.path)));
       this.registerEvent(this.app.metadataCache.on("resolved", () => memory.notify()));
@@ -124,6 +128,7 @@ export default class Dendrite extends Plugin {
       this.registerEvent(this.app.vault.on("rename", (file, oldPath) => {
         memory.handleRename(oldPath, file.path);
         this.controller?.noteRenamed(oldPath, file.path);
+        this.controller?.documentRenamed(oldPath, file.path, documents.folder);
       }));
       this.unsubscribeChat = this.controller.subscribe(() => this.notify());
     } catch {
@@ -357,15 +362,23 @@ export default class Dendrite extends Plugin {
     const projectId = chat.conversation.projectId;
     const provider = this.provider.id;
     const model = provider === "mock" ? "mock" : this.model;
-    const revision = JSON.stringify([prompt, history, settings, branch.summary, projectId, provider, model]);
-    return { revision, history, prompt, settings, projectId, provider, model };
+    const linkedIds = new Set(branch.documents);
+    const documents = (chat.ui.documents ?? []).filter(document => linkedIds.has(document.id));
+    const documentVersions = documents.map(({ id, path }) => [id, path, this.app.vault.getFileByPath(path)?.stat]);
+    const revision = JSON.stringify([prompt, history, settings, branch.summary, projectId, provider, model, documentVersions]);
+    return { revision, history, prompt, settings, projectId, provider, model, documents };
   }
 
   async preview(branch: Branch, retry?: Turn): Promise<ContextPreview> {
-    const { revision, history, prompt, settings, projectId, provider, model } = this.contextState(branch, retry);
+    const { revision, history, prompt, settings, projectId, provider, model, documents } = this.contextState(branch, retry);
     const summary = branch.summary;
     const quote = branch.forkKind === "fork" && !branch.detachedParent ? branch.anchor : undefined;
-    const sources = await this.memory?.contextSources(prompt || quote?.quote || "", settings, projectId);
+    const [memory, files] = await Promise.all([
+      this.memory?.contextSources(prompt || quote?.quote || "", settings, projectId),
+      this.documents?.sources(documents, settings),
+    ]);
+    const supplied = new Set(files?.filter(file => file.text).map(file => file.label));
+    const sources = [...files ?? [], ...memory?.filter(source => !supplied.has(source.label)) ?? []];
     const plan = buildContext({ prompt, history, settings, summary, quote, sources });
     return { branchId: branch.id, revision, provider, plan, request: {
       requestId: randomUUID(), mode: "chat", model, messages: plan.messages, instructions: plan.instructions,

@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { forkBranch, mergeSnapshot, resolveMessages } from "./branches.ts";
-import { scopedPath } from "./context-types.ts";
+import { contextDocumentPath, contextLimits, documentSourceId, inside, maxDocuments, scopedPath } from "./context-types.ts";
 import type { ContextSettings, Summary } from "./context-types.ts";
-import type { Branch, Camera, Chat, ErrorCode, NodeLayout, Point, Scroll, Turn } from "./domain.ts";
+import type { Branch, Camera, Chat, ContextDocument, ErrorCode, NodeLayout, Point, Scroll, Turn } from "./domain.ts";
 import { movedPath } from "./memory.ts";
 import { estimate } from "./context.ts";
 import { ProviderError } from "./provider.ts";
@@ -197,6 +197,63 @@ export class ChatController {
   setNode(branch: Branch, layout: NodeLayout) {
     this.chat.ui.nodes[branch.id] = layout;
     this.graphChanged();
+  }
+
+  addDocument(path: string, position: Point) {
+    if (this.disposed || !contextDocumentPath(path)) throw new Error("Invalid document path");
+    const documents = this.chat.ui.documents ??= [];
+    const existing = documents.find(document => document.path === path);
+    if (existing) return existing;
+    if (documents.length >= maxDocuments) throw new Error("Too many document nodes");
+    const node = { id: randomUUID(), path, ...position };
+    documents.push(node);
+    this.graphChanged();
+    return node;
+  }
+
+  setDocumentPosition(document: ContextDocument, position: Point) {
+    if (this.disposed || !this.chat.ui.documents?.includes(document)) return;
+    Object.assign(document, position);
+    this.graphChanged();
+  }
+
+  setDocumentLink(branch: Branch, id: string, attached: boolean) {
+    if (this.disposed || branch.archived || !this.chat.branches.includes(branch)
+      || !this.chat.ui.documents?.some(document => document.id === id)) return;
+    const links = branch.documents ?? [];
+    if (attached === links.includes(id)) return;
+    if (attached && links.length >= contextLimits.pins) throw new Error("Too many document links");
+    branch.documents = attached ? [...links, id] : links.filter(link => link !== id);
+    this.graphChanged();
+  }
+
+  removeDocument(document: ContextDocument) {
+    if (this.disposed || !this.chat.ui.documents?.includes(document)) return;
+    this.chat.ui.documents = this.chat.ui.documents.filter(item => item !== document);
+    for (const branch of this.chat.branches) {
+      branch.documents = branch.documents?.filter(id => id !== document.id);
+      if (branch.context?.excluded.includes(documentSourceId(document.id))) {
+        branch.context.excluded = branch.context.excluded.filter(id => id !== documentSourceId(document.id));
+      }
+    }
+    this.graphChanged();
+  }
+
+  documentRenamed(oldPath: string, path: string, folder: string) {
+    if (this.disposed) return;
+    const documents = this.chat.ui.documents ?? [];
+    const occupied = new Set(documents.map(document => document.path));
+    let changed = false;
+    for (const document of documents) {
+      const moved = movedPath(document.path, oldPath, path);
+      if (moved !== document.path && inside(moved, folder) && contextDocumentPath(moved) && !occupied.has(moved)) {
+        occupied.delete(document.path);
+        document.path = moved;
+        occupied.add(moved);
+        changed = true;
+      }
+    }
+    if (changed) this.graphChanged();
   }
 
   setMessageNode(id: string, position: Point) {
