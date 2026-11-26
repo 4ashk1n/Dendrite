@@ -623,3 +623,128 @@
   color: var(--text-muted);
   font-size: 12px;
 }
+
+.dendrite-graph-card { position: absolute; pointer-events: auto; }
+.dendrite .dendrite-graph-card > button.dendrite-graph-node {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  justify-content: start;
+  padding: 14px 12px;
+}
+.dendrite-graph-card > button.dendrite-graph-node strong { max-width: calc(100% - 55px); }
+.dendrite-graph-card-tools { position: absolute; inset: 5px 5px auto auto; display: flex; gap: 2px; }
+.dendrite .dendrite-graph-card-tools .dendrite-action,
+.dendrite .dendrite-graph-card .dendrite-graph-port {
+  min-height: 23px;
+  min-width: 23px;
+  width: 23px;
+  height: 23px;
+  padding: 0;
+  color: var(--text-muted);
+}
+.dendrite-graph-card-tools .dendrite-icon svg,
+.dendrite-graph-port .dendrite-icon svg { width: 13px; height: 13px; }
+.dendrite .dendrite-graph-card .dendrite-graph-port {
+  position: absolute;
+  top: 50%;
+  right: -12px;
+  transform: translateY(-50%);
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 50%;
+  background: var(--background-primary);
+  cursor: crosshair;
+  opacity: 0.72;
+  transition: opacity 120ms ease, background-color 120ms ease;
+  touch-action: none;
+}
+.dendrite .dendrite-graph-card:hover .dendrite-graph-port,
+.dendrite .dendrite-graph-card:focus-within .dendrite-graph-port { opacity: 1; }
+.dendrite .dendrite-graph-card.is-link-target > button.dendrite-graph-node {
+  box-shadow: 0 0 0 2px var(--color-cyan);
+}
+.dendrite-graph-stage.is-wiring,
+.dendrite-graph-stage.is-wiring .dendrite-graph-node { cursor: crosshair; }
+.dendrite .dendrite-graph-minimap {
+  position: absolute;
+  right: 16px;
+  bottom: 66px;
+  width: 150px;
+  height: 98px;
+  display: block;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 12px;
+  color: var(--text-muted);
+  background: var(--background-primary);
+  cursor: grab;
+  touch-action: none;
+}
+.dendrite .dendrite-graph-minimap:active { cursor: grabbing; }
+.dendrite-graph-minimap canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.dendrite-minimap-viewport {
+  pointer-events: none;
+  position: absolute;
+  border: 1px solid color-mix(in srgb, var(--text-muted) 65%, transparent);
+  background: color-mix(in srgb, var(--text-muted) 10%, transparent);
+}
+.dendrite-wire-hint, .dendrite-graph-undo {
+  position: absolute;
+  z-index: 3;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: calc(100% - 32px);
+  width: max-content;
+  padding: 4px 8px 4px 12px;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 12px;
+  background: var(--background-primary);
+  color: var(--text-normal);
+  font-size: 13px;
+}
+.dendrite-wire-hint { top: 16px; }
+.dendrite-graph-undo { bottom: 16px; }
+.dendrite-node-composer {
+  position: absolute;
+  z-index: 2;
+  width: min(312px, calc(100% - 16px));
+  max-height: calc(100% - 16px);
+  overflow: auto;
+  padding: 10px 12px;
+  border: 1px solid var(--background-modifier-border-hover);
+  border-radius: 15px;
+  background: var(--background-primary);
+  color: var(--text-normal);
+  cursor: auto;
+  box-shadow: var(--shadow-s);
+  animation: dendrite-open-composer 130ms ease-out both;
+}
+@keyframes dendrite-open-composer {
+  from { opacity: 0; transform: translateY(3px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.dendrite-node-composer-header, .dendrite-node-composer-actions { display: flex; align-items: center; gap: 4px; }
+.dendrite-node-composer-header { justify-content: space-between; }
+.dendrite-node-composer-header strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dendrite-node-composer-preview {
+  max-height: 180px;
+  overflow: auto;
+  margin-block: 4px 8px;
+  overflow-wrap: anywhere;
+}
+.dendrite-node-composer-preview.is-plain { white-space: pre-wrap; }
+.dendrite-node-composer-status { color: var(--text-muted); }
+.dendrite-node-composer textarea { width: 100%; min-height: 58px; margin-block: 8px 4px; resize: vertical; }
+.dendrite-node-composer-actions .dendrite-send { margin-inline-start: auto; }
+@container (max-width: 470px) {
+  .dendrite .dendrite-graph-minimap { width: 112px; height: 74px; right: 8px; }
+  .dendrite-wire-hint { top: 64px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .dendrite-node-composer { animation: none; }
+  .dendrite .dendrite-graph-card .dendrite-graph-port { transition: none; }
+}

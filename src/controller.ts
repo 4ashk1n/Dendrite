@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { forkBranch, mergeSnapshot, resolveMessages } from "./branches.ts";
 import { scopedPath } from "./context-types.ts";
 import type { ContextSettings, Summary } from "./context-types.ts";
-import type { Branch, Camera, Chat, ErrorCode, NodeLayout, Scroll, Turn } from "./domain.ts";
+import type { Branch, Camera, Chat, ErrorCode, NodeLayout, Point, Scroll, Turn } from "./domain.ts";
 import { movedPath } from "./memory.ts";
 import { estimate } from "./context.ts";
 import { ProviderError } from "./provider.ts";
@@ -196,6 +196,18 @@ export class ChatController {
 
   setNode(branch: Branch, layout: NodeLayout) {
     this.chat.ui.nodes[branch.id] = layout;
+    this.graphChanged();
+  }
+
+  setMessageNode(id: string, position: Point) {
+    if (this.disposed) return;
+    (this.chat.ui.messageNodes ??= {})[id] = position;
+    this.graphChanged();
+  }
+
+  hideRootOnGraph(hidden: boolean) {
+    if (this.disposed) return;
+    this.chat.ui.hideRootOnGraph = hidden || undefined;
     this.graphChanged();
   }
 

@@ -28,3 +28,5 @@ The canonical history remains schema 2. Optional fields carry link attachment an
 Canvas 2D draws edges adjacent to visible nodes and low-zoom primitives on one viewport-sized surface capped at 1.5× CSS pixels. A sorted lane index narrows the viewport search. The DOM overlay contains at most 72 cards. Camera and resize events share a frame callback. Streaming chunks reuse the projection until a structural update or the finished answer.
 
 Codex runs a fresh ephemeral CLI turn with the assembled context. The runtime manages saved authentication and applies its workspace-write sandbox to the Agent folder under the configured storage root. Auxiliary calls use read-only mode. The API integration accepts streaming Chat Completions-compatible services via HTTPS or loopback HTTP. API keys supplied in the dialog live in memory.
+
+The interaction pass adds a cached 148×96 dot-only minimap, one anchored composer, and translucent per-chat sections on the main surface. The graph mounts only visible cards and recomputes curved section strips from the visible part of each chat. Optional message positions stay separate from legacy chat header positions.

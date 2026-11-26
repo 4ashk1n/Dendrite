@@ -60,6 +60,8 @@ export type Chat = {
     activation: string[];
     scroll: Record<string, Scroll>;
     nodes: Record<string, NodeLayout>;
+    messageNodes?: Record<string, Point>;
+    hideRootOnGraph?: boolean;
     camera?: Camera;
   };
 };
@@ -263,7 +265,7 @@ export function parseChat(raw: string): Chat {
     for (const id of path) resolved.add(id);
   }
 
-  const { activation, scroll, nodes, camera } = result.ui;
+  const { activation, scroll, nodes, messageNodes, hideRootOnGraph, camera } = result.ui;
   if (!activation.length || new Set(activation).size !== activation.length
     || activation.some(id => !byId.has(id))) throw new Error("Invalid activation");
   for (const [id, value] of Object.entries(scroll)) {
@@ -278,6 +280,14 @@ export function parseChat(raw: string): Chat {
     const { x, y, group } = record(value);
     if (!byId.has(id) || !coordinate(x) || !coordinate(y) || (group !== undefined && typeof group !== "string")) {
       throw new Error("Invalid node layout");
+    }
+  }
+  if (hideRootOnGraph !== undefined && typeof hideRootOnGraph !== "boolean") throw new Error("Invalid visibility");
+  if (messageNodes !== undefined) {
+    if (!object(messageNodes)) throw new Error("Invalid message layout");
+    const messageIds = new Set(result.branches.flatMap(branch => branch.turns.flatMap(turn => [turn.user.id, turn.assistant.id])));
+    for (const [id, point] of Object.entries(messageNodes)) {
+      if (!messageIds.has(id) || !coordinate(point?.x) || !coordinate(point?.y)) throw new Error("Invalid message layout");
     }
   }
   if (camera !== undefined && (!coordinate(camera?.x) || !coordinate(camera?.y)

@@ -110,24 +110,45 @@ export class GraphViewport {
   }
 }
 
-export function conversationGraph(chat: Chat) {
+export function conversationGraph(chat: Chat, showArchived = false) {
   const base = graphProjection(chat);
   const nodes: ConversationNode[] = [];
   const edges: ConversationEdge[] = [];
-  for (const [lane, node] of base.nodes.entries()) {
+  const points = new Map<string, Point>();
+  const sections = new Map<string, ConversationNode[]>();
+  const children = new Map<string | undefined, GraphNode[]>();
+  for (const node of base.nodes) {
+    const siblings = children.get(node.branch.parentId) ?? [];
+    siblings.push(node);
+    children.set(node.branch.parentId, siblings);
+  }
+  const queue = [...children.get(undefined) ?? []];
+  const columns = new Map<string, number>();
+  let nextLane = 0;
+  for (let column = 0; column < queue.length; column++) {
+    const node = queue[column];
     const { branch } = node;
+    for (const child of children.get(branch.id) ?? []) queue.push(child);
+    const anchor = branch.anchor && points.get(branch.anchor.messageId);
     const saved = chat.ui.nodes[branch.id];
-    const header = { ...node, id: branch.id, x: saved?.x ?? 0, y: saved?.y ?? lane * 160 };
-    nodes.push(header);
+    const lane = Math.max(nextLane, branch.parentId ? (columns.get(branch.parentId) ?? 0) + 320 : 0);
+    nextLane = lane + 320;
+    const header = { ...node, id: branch.id, x: saved?.x ?? lane, y: saved?.y ?? anchor?.y ?? 0 };
+    columns.set(branch.id, header.x);
+    const section: ConversationNode[] = [header];
     let previous = branch.id;
-    let column = 0;
     for (const turn of branch.turns) {
       for (const message of [turn.user, turn.assistant]) {
-        nodes.push({ ...header, id: message.id, message, x: header.x + (++column) * 240 });
+        const point = chat.ui.messageNodes?.[message.id] ?? { x: header.x, y: header.y + section.length * 130 };
+        section.push({ ...header, ...point, id: message.id, message });
+        points.set(message.id, point);
         edges.push({ id: "next-" + message.id, from: previous, to: message.id, kind: "message" });
         previous = message.id;
       }
     }
+    if (!showArchived && (branch.archived || (branch.id === chat.conversation.rootBranchId && chat.ui.hideRootOnGraph))) continue;
+    sections.set(branch.id, section);
+    for (const item of section) nodes.push(item);
     if (branch.parentId && branch.anchor) edges.push({
       id: "fork-" + branch.id, from: branch.anchor.messageId, to: branch.id,
       kind: branch.forkKind === "revision" ? "revision" : "branch", detached: branch.detachedParent,
@@ -136,7 +157,21 @@ export function conversationGraph(chat: Chat) {
       id: merge.id, from: merge.anchor.messageId, to: branch.id, kind: "merge", detached: merge.detached, path: merge.mode === "path",
     });
   }
-  return { nodes, edges, groups: base.groups };
+  const ids = new Set(nodes.map(node => node.id));
+  const groups = new Set(nodes.flatMap(node => node.group ? [node.group] : []));
+  return { nodes, edges: edges.filter(edge => ids.has(edge.from) && ids.has(edge.to)),
+    groups: base.groups.filter(group => groups.has(group.label)), sections };
+}
+
+export function graphBounds(nodes: Iterable<Pick<GraphNode, "x" | "y" | "width" | "height">>) {
+  let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
+  for (const node of nodes) {
+    left = Math.min(left, node.x);
+    top = Math.min(top, node.y);
+    right = Math.max(right, node.x + node.width);
+    bottom = Math.max(bottom, node.y + node.height);
+  }
+  return Number.isFinite(left) ? { left, top, right, bottom } : undefined;
 }
 
 function canvasText(text: string): string {

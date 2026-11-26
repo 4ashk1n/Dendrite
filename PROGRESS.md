@@ -28,3 +28,9 @@ Earlier host checks covered knowledge undo, scoped reads, exact dispatch, native
 - Context links now support anchored full paths, snapshots and reversible detachment. A fixture reduced the inspector's estimated input from 265 to 202 tokens by disconnecting one path. A separate test indexed more than 6,000 nodes.
 - Codex reuses the existing official CLI sign-in and uses its Agent subfolder for writes. The compatible API option accepts streaming Chat Completions. Obsidian in the provided plugins-test vault detected the saved Codex sign-in and kept it after reload. No live model request or live agent write was performed.
 - Checks on 2026-11-26: typecheck, lint, 39 tests, build. An isolated Obsidian fixture verified graph details, context merge and detach, low-zoom DOM cleanup and opening the selected message. Local screenshots are in dist/dag-preview/.
+
+## Canvas interaction pass
+
+- The canvas now has a single node-anchored composer and supports direct pointer connections, movable prompts and replies, and a lightweight minimap. The default layout flows down, with branches to the right. Sections follow the positions of their cards.
+- Message positions and graph visibility are optional schema 2 UI fields. Removing a descendant archives it with undo. Removing the root hides its section while preserving the active book and messages.
+- Checks on 2026-11-26: typecheck, lint, build, and all 40 tests. Obsidian with Mock verified real pointer drags, both arrow targets, the inline Markdown reply, undo, minimap navigation, and restored state after reload. Narrow layout and reduced motion were also checked. Screenshots are in dist/canvas-preview/.

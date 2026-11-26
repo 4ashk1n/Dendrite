@@ -237,7 +237,14 @@ test("message canvas uses stable nodes, bounded viewport queries, and explicit c
   assert.equal(new Set(nodes.map(node => node.id)).size, nodes.length);
   assert.ok(edges.some(edge => edge.from === first.assistant.id && edge.to === child.id));
   const viewport = new GraphViewport(nodes);
-  assert.deepEqual(viewport.query(0, 0, 500, 500).map(node => node.id), nodes.slice(0, 3).concat(nodes.slice(-3)).map(node => node.id));
+  const visible = viewport.query(0, 0, 500, 500);
+  assert.equal(visible.length, 6);
+  assert.deepEqual(new Set(visible.map(node => node.id)),
+    new Set(nodes.filter(node => node.x <= 500 && node.y <= 500).map(node => node.id)));
+  assert.equal(nodes[1].x, nodes[0].x);
+  assert.ok(nodes[1].y > nodes[0].y);
+  assert.ok(nodes.at(-3)!.x > nodes[0].x);
+  assert.equal(nodes.at(-3)!.y, nodes[2].y);
   assert.equal(viewport.query(-2000, -1000, -100, -50).length, 0);
 });
 
@@ -265,5 +272,27 @@ test("context wires detach without deleting data and structural merges stop at t
   controller.setContextLink(right, connection.id, true);
   assert.ok(content().includes("selected answer"));
   assert.equal(left.turns.length, 2);
+  await controller.dispose();
+});
+
+test("moving either message node and removing a section persist without changing its context", async () => {
+  const chat = newChat();
+  const controller = new ChatController(chat, { save: async () => {} });
+  const first = addTurn(controller.root, "prompt", "response");
+  const branch = controller.fork(controller.root, first.assistant.id);
+  const reply = addTurn(branch, "follow up", "answer");
+  controller.setMessageNode(first.user.id, { x: -60, y: 80 });
+  controller.setMessageNode(reply.assistant.id, { x: 730, y: -20 });
+  controller.hideRootOnGraph(true);
+  const saved = parseChat(JSON.stringify(chat));
+  const visible = conversationGraph(saved);
+  assert.equal(visible.sections.has(controller.root.id), false);
+  assert.deepEqual(visible.nodes.find(node => node.id === reply.assistant.id)?.x, 730);
+  assert.equal(visible.edges.some(edge => edge.from === first.assistant.id), false);
+  assert.equal(conversationGraph(saved, true).nodes.find(node => node.id === first.user.id)?.y, 80);
+  assert.deepEqual(resolveMessages(chat, branch).map(message => message.content), ["prompt", "response", "follow up", "answer"]);
+  controller.archive(branch, true);
+  assert.equal(conversationGraph(chat).nodes.length, 0);
+  assert.equal(conversationGraph(chat, true).nodes.length, 6);
   await controller.dispose();
 });
