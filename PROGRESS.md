@@ -53,3 +53,9 @@ Earlier host checks covered knowledge undo, scoped reads, exact dispatch, native
 - A single anchored preview displays more Markdown for the selected node. The side-chat action opens the native conversation in a split beside the graph. The stopwatch only runs while a reply is streaming.
 - The context inspector groups conversation, sources and the new message, shows who gets what, retains exclusion toggles and explains the budget and advanced settings. Menus retain native keyboard actions with updated styling.
 - Checks on 2026-11-26: typecheck, lint, 45 tests, build. In isolated Obsidian, Mock verified larger cards, inline rename, selected-node Markdown, side chat, timer progression and cancellation. Checked menu rendering and source-group state after excluding context. Screenshots are in dist/visual-followup/.
+
+## Linked document budget fix
+
+- Large attached documents now contribute bounded excerpts within the request budget instead of being dropped whole. Documents share the available space and history retains an allowance. The inspector labels partial sources explicitly.
+- Reproduced the linked PDF case in plugins-test with offline request construction. Its original 11,060-token source was excluded from the 7,168-token allowance. The corrected request contains a 5,952-token excerpt and all seven previously included history parts. No live model request was sent.
+- Checks on 2026-11-26: typecheck, lint, 46 tests, build.

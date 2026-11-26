@@ -288,7 +288,7 @@ export class ContextInspector extends Modal {
         const header = details.createEl("summary");
         header.createSpan({ text: t(item.kind) + label });
         const reason = Object.hasOwn(reasons, item.reason) ? reasons[item.reason as keyof typeof reasons] : item.reason;
-        header.createEl("small", { text: t(reason) + (item.tokens ? " · " + item.tokens.toLocaleString() + " " + t("contextTokenUnit") : "") });
+        header.createEl("small", { text: t(item.reason === "included" && item.excerpted ? "contextDocumentExcerpt" : reason) + (item.tokens ? " · " + item.tokens.toLocaleString() + " " + t("contextTokenUnit") : "") });
         if (!item.required && ["included", "disabled", "budget"].includes(item.reason)) {
           const checkbox = row.createEl("input", { attr: { type: "checkbox", role: "switch" } });
           labelAction(checkbox, t("contextPartToggle") + " · " + t(item.kind) + label);

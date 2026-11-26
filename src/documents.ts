@@ -70,14 +70,20 @@ export class ContextDocuments {
           const full = await this.checkedPath(path);
           const content = await this.extract(path, full);
           const bytes = Buffer.from(content);
-          if (content) source.text = new TextDecoder().decode(bytes.subarray(0, contextLimits.noteBytes), { stream: true })
-            + (bytes.length > contextLimits.noteBytes ? "\n\n[Document excerpt truncated]" : "");
+          if (content) {
+            source.excerpted = bytes.length > contextLimits.noteBytes;
+            source.text = new TextDecoder().decode(bytes.subarray(0, contextLimits.noteBytes), { stream: true })
+              + (source.excerpted ? "\n\n[Document excerpt truncated]" : "");
+          }
           continue;
         }
         const buffer = await this.read(document.path, contextLimits.noteBytes, true);
         const isExcerpt = buffer.length > contextLimits.noteBytes;
         const text = new TextDecoder("utf-8", { fatal: true }).decode(buffer.subarray(0, contextLimits.noteBytes), { stream: isExcerpt }).trim();
-        if (text && !text.includes("\0")) source.text = text + (isExcerpt ? "\n\n[Document excerpt truncated]" : "");
+        if (text && !text.includes("\0")) {
+          source.excerpted = isExcerpt;
+          source.text = text + (isExcerpt ? "\n\n[Document excerpt truncated]" : "");
+        }
       } catch {
         // The inspector marks missing, unsupported, or inaccessible documents as unavailable.
       }

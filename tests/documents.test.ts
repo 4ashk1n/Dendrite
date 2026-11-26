@@ -60,3 +60,26 @@ test("document edges survive reload, are visible in context, and detach without 
   assert.deepEqual(controller.root.documents, []);
   await controller.dispose();
 });
+
+test("a large attached document contributes a budgeted excerpt while retaining recent conversation", () => {
+  const sources = [
+    { kind: "document" as const, id: "document:a", label: "spec.pdf", text: 'Краткое описание. ' + 'Текст «деталь» 😀 ". '.repeat(2000) },
+    { kind: "document" as const, id: "document:b", label: "notes.txt", text: "Second file stays visible." },
+  ];
+  const history = [{ id: "recent", branchId: "branch", kind: "history" as const,
+    messages: [{ id: "r", role: "assistant" as const, content: "Recent reply" }] }];
+  const plan = buildContext({ prompt: "What is in my attached files?", settings: defaultContext, history, sources });
+  const excerpt = plan.parts.find(item => item.id === "document:a")!;
+  assert.equal(excerpt.reason, "included");
+  assert.equal(excerpt.excerpted, true);
+  assert.match(excerpt.messages[0].content, /limited by the context budget/u);
+  assert.ok(plan.messages.some(message => message.content.includes("Краткое описание")));
+  assert.ok(plan.messages.some(message => message.content.includes("Second file stays visible")));
+  assert.ok(plan.messages.some(message => message.content === "Recent reply"));
+  assert.ok(plan.tokens <= defaultContext.budget - defaultContext.reserve);
+  assert.ok(!excerpt.messages[0].content.includes("\uFFFD"));
+  const excluded = buildContext({ prompt: "What is in my attached files?", history, sources,
+    settings: { ...defaultContext, excluded: ["document:a"] } });
+  assert.equal(excluded.parts.find(item => item.id === "document:a")?.reason, "disabled");
+  assert.ok(!excluded.messages.some(message => message.content.includes("spec.pdf")));
+});
