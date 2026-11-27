@@ -78,7 +78,7 @@ export default class Dendrite extends Plugin {
   private auxiliary?: AbortController;
   private auxiliaryDone?: Promise<void>;
   private readonly modals = new Set<Modal>();
-  private usage?: { dock: HTMLElement; component: UsageBar };
+  private usage?: { dock: HTMLElement; bar: HTMLElement; component: UsageBar };
 
   get provider(): Provider { return this.using ?? (this.liveSelected ? this.live : this.mock); }
   get canSend() { return !this.unloaded && !this.connection && !this.auxiliary
@@ -257,10 +257,17 @@ export default class Dendrite extends Plugin {
   private mountSidebarUsage() {
     if (this.unloaded) return;
     const dock = this.app.workspace.containerEl.querySelector<HTMLElement>(".workspace-split.mod-left-split");
-    if (this.usage?.dock === dock) return;
-    if (this.usage) this.removeChild(this.usage.component);
-    this.usage = dock ? { dock, component: this.addChild(new UsageBar(dock.createDiv("dendrite-sidebar-usage"), this)) }
-      : undefined;
+    if (this.usage?.dock !== dock) {
+      if (this.usage) this.removeChild(this.usage.component);
+      this.usage = undefined;
+    }
+    if (!dock) return;
+    const profile = dock.querySelector<HTMLElement>(":scope > .workspace-sidedock-vault-profile");
+    const bar = this.usage?.bar ?? dock.createDiv("dendrite-sidebar-usage");
+    if (profile && bar.nextElementSibling !== profile) profile.before(bar);
+    const order = profile ? dock.win.getComputedStyle(profile).order : "";
+    if (bar.style.order !== order) bar.style.order = order;
+    this.usage ??= { dock, bar, component: this.addChild(new UsageBar(bar, this)) };
   }
 
   selectModel(id: string) {

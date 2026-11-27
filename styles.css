@@ -563,7 +563,7 @@
 .dendrite-inspector-actions button.dendrite-primary { padding-inline: var(--d-space-3); }
 
 .workspace-split.mod-left-split > .dendrite-sidebar-usage {
-  position: relative; flex: 0 0 auto; order: 90; padding: 4px var(--d-space-2);
+  position: relative; flex: 0 0 auto; min-block-size: 41px; padding: 4px var(--d-space-2);
   border-block-start: 1px solid var(--d-border); background: var(--d-surface);
 }
 .dendrite-usage-bar {
