@@ -11,7 +11,7 @@ const quotaLabels = { unsupported: "quotaUnavailable", offline: "quotaOffline", 
   error: "quotaFailed", loading: "quotaLoading" } as const;
 const unitLabels = { requests: "requestsUnit", tokens: "tokensUnit", credits: "creditsUnit" } as const;
 
-function miniControl(root: HTMLElement, label: string) {
+function miniControl(root: HTMLElement, label: string, opened: () => void) {
   const container = root.createDiv("dendrite-usage-control");
   const button = container.createEl("button", { attr: { type: "button", "aria-label": label, "aria-expanded": "false" } });
   const details = container.createDiv("dendrite-usage-popover");
@@ -19,6 +19,7 @@ function miniControl(root: HTMLElement, label: string) {
   let pinned = false;
   let hovered = false;
   const open = (value: boolean) => {
+    if (value) opened();
     details.hidden = !value;
     button.setAttribute("aria-expanded", String(value));
   };
@@ -41,7 +42,7 @@ function miniControl(root: HTMLElement, label: string) {
     button.focus();
     open(false);
   });
-  return { button, details };
+  return { button, details, close: () => { hovered = pinned = false; open(false); } };
 }
 
 export class UsageBar extends Component {
@@ -57,8 +58,8 @@ export class UsageBar extends Component {
   constructor(private readonly bar: HTMLElement, private readonly plugin: Dendrite) {
     super();
     bar.addClass("dendrite-usage-bar");
-    this.quota = miniControl(bar, t("quotaBalance"));
-    this.usage = miniControl(bar, t("localUsage"));
+    this.quota = miniControl(bar, t("quotaBalance"), () => this.usage?.close());
+    this.usage = miniControl(bar, t("localUsage"), () => this.quota.close());
     this.usage.button.addClass("dendrite-usage-spark");
     this.canvas = this.usage.button.createEl("canvas", { attr: { "aria-hidden": "true" } });
   }

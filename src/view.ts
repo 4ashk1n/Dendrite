@@ -25,7 +25,6 @@ export class ChatView extends ItemView {
   private stackKey = "";
   private narrow = true;
   private mounted = false;
-  private detachUsage?: () => void;
   private menuLifetime?: AbortController;
 
   constructor(leaf: WorkspaceLeaf, private readonly plugin: Dendrite) { super(leaf); }
@@ -58,7 +57,6 @@ export class ChatView extends ItemView {
     const book = root.createDiv("dendrite-book");
     this.stack = book.createEl("nav", { cls: "dendrite-stack", attr: { "aria-label": t("branchStack") } });
     this.pages = book.createDiv("dendrite-pages");
-    this.detachUsage = this.plugin.attachUsage(this.leaf, root.createDiv("dendrite-usage-slot"));
     this.providerKey = "";
     this.stackKey = "";
     this.narrow = root.getBoundingClientRect().width < 760;
@@ -79,7 +77,6 @@ export class ChatView extends ItemView {
     this.observer?.disconnect();
     this.unsubscribe?.();
     this.menuLifetime?.abort();
-    this.detachUsage?.();
     for (const transcript of this.transcripts.values()) this.removeChild(transcript);
     this.transcripts.clear();
     this.plugin.releaseBook(this);

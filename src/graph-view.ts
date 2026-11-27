@@ -56,7 +56,6 @@ export class GraphView extends ItemView {
   private projection?: ReturnType<typeof conversationGraph>;
   private readonly cardRenderers = new Map<string, Component>();
   private readonly nodeEls = new Map<string, HTMLElement>();
-  private detachUsage?: () => void;
 
   constructor(leaf: WorkspaceLeaf, private readonly plugin: Dendrite) { super(leaf); }
 
@@ -125,7 +124,6 @@ export class GraphView extends ItemView {
       { icon: "download", label: t("canvasExport"), description: t("canvasExportHint"),
         run: () => { void this.plugin.exportCanvas(); } },
     ], { signal });
-    this.detachUsage = this.plugin.attachUsage(this.leaf, shell.createDiv("dendrite-usage-slot dendrite-graph-usage"));
     this.version = -1;
     this.camera = this.plugin.controller?.chat.ui.camera;
     this.stage.addEventListener("pointerdown", event => this.beginDrag(event), { signal });
@@ -186,7 +184,6 @@ export class GraphView extends ItemView {
 
   async onClose() {
     this.unsubscribe?.();
-    this.detachUsage?.();
     this.listeners?.abort();
     this.observer?.disconnect();
     for (const renderer of this.cardRenderers.values()) this.removeChild(renderer);

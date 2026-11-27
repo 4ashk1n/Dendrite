@@ -78,8 +78,7 @@ export default class Dendrite extends Plugin {
   private auxiliary?: AbortController;
   private auxiliaryDone?: Promise<void>;
   private readonly modals = new Set<Modal>();
-  private readonly usageHosts = new Map<WorkspaceLeaf, HTMLElement>();
-  private usage?: { host: HTMLElement; component: UsageBar };
+  private usage?: { dock: HTMLElement; component: UsageBar };
 
   get provider(): Provider { return this.using ?? (this.liveSelected ? this.live : this.mock); }
   get canSend() { return !this.unloaded && !this.connection && !this.auxiliary
@@ -112,7 +111,8 @@ export default class Dendrite extends Plugin {
     this.registerView(viewType, leaf => new ChatView(leaf, this));
     this.registerView(graphViewType, leaf => new GraphView(leaf, this));
     this.registerView(memoryViewType, leaf => new MemoryView(leaf, this));
-    this.registerEvent(this.app.workspace.on("active-leaf-change", () => this.syncUsage()));
+    this.app.workspace.onLayoutReady(() => this.mountSidebarUsage());
+    this.registerEvent(this.app.workspace.on("layout-change", () => this.mountSidebarUsage()));
     this.addCommand({ id: "open-chat", name: t("name"), callback: () => { void this.openChat(); } });
     this.addRibbonIcon("git-fork", t("name"), () => { void this.openGraph(); });
     this.addCommand({ id: "open-graph", name: t("graph"), callback: () => { void this.openGraph(); } });
@@ -165,7 +165,7 @@ export default class Dendrite extends Plugin {
     this.codex.dispose();
     this.external?.dispose();
     this.quota.dispose();
-    this.usageHosts.clear();
+    this.usage = undefined;
     const vault = this.app.vault as ReloadingVault;
     const pending = Promise.all([vault[shutdown], this.controller?.dispose(), this.auxiliaryDone, this.memory?.whenIdle()])
       .then(() => { if (vault[shutdown] === pending) delete vault[shutdown]; });
@@ -248,29 +248,19 @@ export default class Dendrite extends Plugin {
       await workspace.revealLeaf(leaf);
       if (this.unloaded) return;
       workspace.setActiveLeaf(leaf, { focus: true });
-      this.syncUsage();
       return leaf;
     } catch {
       new Notice(t("storageRead"));
     }
   }
 
-  attachUsage(leaf: WorkspaceLeaf, host: HTMLElement) {
-    this.usageHosts.set(leaf, host);
-    this.syncUsage();
-    return () => {
-      if (this.usageHosts.get(leaf) === host) this.usageHosts.delete(leaf);
-      this.syncUsage();
-    };
-  }
-
-  private syncUsage() {
-    const leaf = this.app.workspace.activeLeaf;
-    const host = leaf && this.usageHosts.get(leaf);
-    if (this.usage?.host === host) return;
+  private mountSidebarUsage() {
+    if (this.unloaded) return;
+    const dock = this.app.workspace.containerEl.querySelector<HTMLElement>(".workspace-split.mod-left-split");
+    if (this.usage?.dock === dock) return;
     if (this.usage) this.removeChild(this.usage.component);
-    this.usage = host && !this.unloaded
-      ? { host, component: this.addChild(new UsageBar(host.createDiv(), this)) } : undefined;
+    this.usage = dock ? { dock, component: this.addChild(new UsageBar(dock.createDiv("dendrite-sidebar-usage"), this)) }
+      : undefined;
   }
 
   selectModel(id: string) {
