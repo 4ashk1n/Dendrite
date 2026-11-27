@@ -10,6 +10,7 @@ import type Dendrite from "./main.ts";
 import { safeMarkdown } from "./markdown.ts";
 import { ContextInspector } from "./context-view.ts";
 import { defaultContext } from "./context-types.ts";
+import { renderMessageTokens } from "./message-tokens.ts";
 import { RewriteDialog } from "./rewrite-view.ts";
 import { iconButton, labelAction, menuButton } from "./ui.ts";
 import type { MenuAction } from "./ui.ts";
@@ -17,6 +18,7 @@ import type { MenuAction } from "./ui.ts";
 type MessageRow = {
   article: HTMLElement;
   body: HTMLElement;
+  tokens: HTMLElement;
   actions: HTMLElement;
   forks: HTMLElement;
   message: Message;
@@ -310,11 +312,13 @@ export class Transcript extends Component {
     const article = this.flow.createEl("article", { cls: "dendrite-message from-" + message.role });
     article.dataset.messageId = message.id;
     article.tabIndex = -1;
-    article.createEl("strong", { text: title, cls: "dendrite-sender" });
+    const sender = article.createEl("strong", { text: title, cls: "dendrite-sender" });
+    const tokens = sender.createSpan({ cls: "dendrite-message-tokens" });
+    tokens.hidden = true;
     const body = article.createDiv("dendrite-markdown");
     const actions = article.createDiv("dendrite-controls dendrite-message-actions");
     const forks = article.createDiv("dendrite-controls dendrite-forks");
-    const row: MessageRow = { article, body, actions, forks, message, raw: false };
+    const row: MessageRow = { article, body, tokens, actions, forks, message, raw: false };
     this.rows.set(message.id, row);
     iconButton(actions, "git-branch-plus", t("fork"), () => {
       if (!this.branch.archived && (message.role === "user" || message.status !== "streaming")) this.fork(message.id);
@@ -336,6 +340,8 @@ export class Transcript extends Component {
   private updateReply(turn: Turn) {
     const { assistant } = turn;
     const row = this.replies.get(assistant.id)!;
+    renderMessageTokens(this.rows.get(turn.user.id)!.tokens, assistant, "user");
+    renderMessageTokens(row.tokens, assistant, "assistant");
     const final = assistant.status !== "streaming";
     this.renderBody(row, final);
     row.article.classList.toggle("is-streaming", !final);

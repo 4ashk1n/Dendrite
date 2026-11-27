@@ -8,7 +8,7 @@ import { collectDraft, RewriteDraft, rewriteLimits } from "../src/draft-tools.ts
 import { MockProvider } from "../src/provider.ts";
 import type { Provider, Request, StreamEvent } from "../src/provider.ts";
 import { QuotaMonitor } from "../src/quota.ts";
-import { dailyUsage, dashboardUsage, quotaWindows, usageEvents } from "../src/usage.ts";
+import { compactTokenCount, dailyUsage, dashboardUsage, messageTokenCount, quotaWindows, usageEvents } from "../src/usage.ts";
 import type { UsageEvent } from "../src/usage.ts";
 
 const now = Date.parse("2026-11-25T00:20:00Z");
@@ -181,4 +181,23 @@ test("rewrite collector enforces its output limit, passes only the approved raw 
   await assert.rejects(read, { name: "AbortError" });
   release();
   assert.deepEqual(chunks, ["partial"]);
+});
+
+test("message counters prefer reported input and output and compact large token counts", async () => {
+  const controller = new ChatController(newChat(), { save: async () => {} });
+  controller.setDraft("question");
+  const turn = await controller.send(new MockProvider(0), "mock");
+  assert.ok(turn);
+  assert.equal(messageTokenCount(turn.assistant, "user"), undefined);
+  const answer = { ...turn.assistant, provider: "codex" as const, usage: undefined,
+    usageAttempt: { dispatched: true, estimate: { input: 23_300, output: 233 } } };
+  assert.deepEqual(messageTokenCount(answer, "user"), { count: 23_300, estimated: true });
+  assert.deepEqual(messageTokenCount(answer, "assistant"), { count: 233, estimated: true });
+  const reported = { ...answer, usage: { input: 2_300_000, output: 0, source: "reported" as const } };
+  assert.deepEqual(messageTokenCount(reported, "assistant"), { count: 0, estimated: false });
+  assert.deepEqual(messageTokenCount(reported, "user"), { count: 2_300_000, estimated: false });
+  assert.equal(compactTokenCount(233, true), "233");
+  assert.equal(compactTokenCount(23_300, true), "23.3к");
+  assert.equal(compactTokenCount(2_300_000, true), "2.3М");
+  assert.equal(compactTokenCount(999_999), "1M");
 });

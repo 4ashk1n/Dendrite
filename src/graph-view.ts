@@ -10,6 +10,7 @@ import { GraphComposer } from "./graph-composer.ts";
 import { GraphMinimap } from "./graph-minimap.ts";
 import { branchPalette, conversationGraph, draftNodeId, edgeCurve, graphBounds, GraphViewport, nodeHeight, nodeWidth } from "./graph.ts";
 import type { ConversationEdge, ConversationNode } from "./graph.ts";
+import { renderMessageTokens } from "./message-tokens.ts";
 import { markdownLabel, safeMarkdown } from "./markdown.ts";
 import { t } from "./i18n.ts";
 import type Dendrite from "./main.ts";
@@ -390,6 +391,12 @@ export class GraphView extends ItemView {
       setIcon(heading.createSpan({ cls: "dendrite-icon", attr: { "aria-hidden": "true" } }),
         message.role === "user" ? "user-round" : "sparkles");
       if (message.role === "assistant") heading.createEl("small", { cls: "dendrite-card-model", text: message.model });
+      const mate = node.mateId ? this.nodes.get(node.mateId)?.message : undefined;
+      const answer = message.role === "assistant" ? message : mate;
+      if (answer?.role === "assistant") {
+        const tokens = heading.createSpan({ cls: "dendrite-message-tokens" });
+        renderMessageTokens(tokens, answer, message.role);
+      }
     }
     const preview = button.createDiv({ cls: "dendrite-graph-preview", text: body || "" });
     const markdown = message && body && !(message.role === "assistant" && message.status === "streaming")

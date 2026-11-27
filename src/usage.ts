@@ -1,5 +1,5 @@
 import { estimate } from "./context.ts";
-import type { Chat, ReplyStatus, Usage } from "./domain.ts";
+import type { Chat, ReplyStatus, Turn, Usage } from "./domain.ts";
 import type { Request } from "./provider.ts";
 
 export const usagePurposes = ["chat", "concepts", "summary", "rewrite"] as const;
@@ -17,6 +17,26 @@ type Measurement = typeof measurements[number];
 export function estimateInput(request: Request): number {
   return (request.instructions ? estimate(request.instructions) : 0)
     + request.messages.reduce((total, message) => total + estimate(message.content), 0);
+}
+
+export function messageTokenCount(answer: Turn["assistant"], role: "user" | "assistant") {
+  if (answer.provider === "mock" || answer.usage?.source === "mock") return;
+  const estimate = answer.usageAttempt?.dispatched ? answer.usageAttempt.estimate : undefined;
+  const count = (answer.usage ?? estimate)?.[role === "user" ? "input" : "output"];
+  if (count === undefined) return;
+  return { count, estimated: !answer.usage };
+}
+
+export function compactTokenCount(count: number, russian = false) {
+  if (count < 1000) return String(count);
+  const scales = russian ? ["к", "М", "млрд", "трлн"] : ["K", "M", "B", "T"];
+  let scale = 0;
+  let value = count / 1000;
+  while (value >= 999.95 && scale < scales.length - 1) {
+    value /= 1000;
+    scale++;
+  }
+  return Number(value.toFixed(1)) + scales[scale];
 }
 
 export function usageEvents(chat: Chat): UsageEvent[] {
