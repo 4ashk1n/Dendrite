@@ -6,7 +6,7 @@ import type { Branch, Camera, Chat, ContextDocument, ErrorCode, NodeLayout, Poin
 import { movedPath } from "./memory.ts";
 import type { MemorySuggestion } from "./memory.ts";
 import { estimate } from "./context.ts";
-import { ProviderError } from "./provider.ts";
+import { codexCanWrite, ProviderError } from "./provider.ts";
 import type { Provider, Request, StreamEvent } from "./provider.ts";
 import { estimateInput } from "./usage.ts";
 import type { UsageEvent } from "./usage.ts";
@@ -391,7 +391,7 @@ export class ChatController {
           break;
         }
         if (event.type === "project-memory") {
-          if (provider.id === "codex" && !request.purpose && request.autoProjectMemory && request.permission === "workspace-write") memory = event.suggestion;
+          if (provider.id === "codex" && !request.purpose && request.autoProjectMemory && codexCanWrite(request.permission)) memory = event.suggestion;
           continue;
         }
         if (event.type === "usage") answer.usage = event.usage;

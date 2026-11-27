@@ -11,7 +11,7 @@ import type { Anchor, Branch, Turn } from "./domain.ts";
 import { t } from "./i18n.ts";
 import { ChatGptProvider, usageSettings } from "./chatgpt.ts";
 import { ChatGptAuth } from "./oauth.ts";
-import { isEffort, MockProvider, ProviderError } from "./provider.ts";
+import { codexCanWrite, isEffort, MockProvider, ProviderError } from "./provider.ts";
 import type { CodexPermission, Effort, Model, Provider } from "./provider.ts";
 import { ChatStore, folderParts } from "./storage.ts";
 import { ChatView, viewType } from "./view.ts";
@@ -22,7 +22,7 @@ import { buildContext, contextInstructions, estimate } from "./context.ts";
 import type { PreparedContext } from "./context.ts";
 import { contextLimits, defaultContext } from "./context-types.ts";
 import type { ContextSettings } from "./context-types.ts";
-import { explanationRequest, memorySuggestion, projectMemoryCommand, replyMemory } from "./memory.ts";
+import { agentMemoryFile, explanationRequest, memorySuggestion, projectMemoryCommand, replyMemory } from "./memory.ts";
 import type { MemorySuggestion } from "./memory.ts";
 import { MemoryVault } from "./memory-vault.ts";
 import { MemoryView, memoryViewType } from "./memory-view.ts";
@@ -50,9 +50,10 @@ export default class Dendrite extends Plugin {
   storageFailed = false;
   readonly mock = new MockProvider();
   readonly live: ChatGptProvider = new ChatGptProvider(signal => this.auth.accessToken(signal));
-  readonly codex = new CodexProvider(async () => {
+  readonly codex = new CodexProvider(async scope => {
     if (!this.store) throw new ProviderError("storageWrite");
-    return this.store.agentDirectory();
+    const agent = await this.store.agentDirectory();
+    return scope === "project" ? this.store.projectDirectory() : agent;
   });
   codexPath = "";
   external?: ExternalProvider;
@@ -298,17 +299,19 @@ export default class Dendrite extends Plugin {
     const model = this.models.find(item => item.id === saved.model) ?? this.models[0];
     this.model = model?.id ?? "";
     this.effort = isEffort(saved.effort) && model?.efforts?.includes(saved.effort) ? saved.effort : undefined;
-    if (provider.id === "codex") this.codexPermission = saved.permission === "read-only" ? "read-only" : "workspace-write";
+    if (provider.id === "codex") this.codexPermission = saved.permission === "read-only" || codexCanWrite(saved.permission) ? saved.permission : "workspace-write";
   }
 
   private requestOptions(settings?: ContextSettings, projectId?: string) {
     const agentMemory = settings?.mode === "full" || settings?.mode === "smart";
     const project = projectId && this.memory?.byId(projectId);
-    const autoProjectMemory = project && agentMemory && this.autoProjectMemory && this.codexPermission === "workspace-write";
+    const autoProjectMemory = project && agentMemory && this.autoProjectMemory && codexCanWrite(this.codexPermission);
     return {
       ...(this.effort ? { effort: this.effort } : {}),
       ...(this.provider.id === "codex" ? { permission: this.codexPermission,
         ...(agentMemory ? { agentMemory: true } : {}),
+        ...(agentMemory && this.codexPermission === "project-write" && this.store
+          ? { agentMemoryPath: this.store.agentPath + "/" + agentMemoryFile } : {}),
         ...(autoProjectMemory ? { autoProjectMemory, projectTags: project.tags ?? [] } : {}),
       } : {}),
     };
@@ -567,7 +570,7 @@ export default class Dendrite extends Plugin {
   projectMemoryStatus() {
     if (!this.autoProjectMemory) return "autoMemoryOff";
     if (this.provider.id !== "codex") return "autoMemoryNeedsCodex";
-    if (this.codexPermission !== "workspace-write") return "autoMemoryNeedsWrite";
+    if (!codexCanWrite(this.codexPermission)) return "autoMemoryNeedsWrite";
     if (!this.controller?.chat.conversation.projectId) return "autoMemoryNeedsProject";
     const mode = (this.controller.selected.context ?? defaultContext).mode;
     return mode === "full" || mode === "smart" ? "autoMemoryReady" : "autoMemoryNeedsContext";
@@ -765,6 +768,7 @@ class ModelSettingsDialog extends Modal {
       permission = select("permissionMode");
       permission.createEl("option", { value: "read-only", text: t("permissionRead") });
       permission.createEl("option", { value: "workspace-write", text: t("permissionWrite") });
+      permission.createEl("option", { value: "project-write", text: t("permissionProjectWrite") });
       permission.value = plugin.codexPermission;
       form.createEl("small", { text: t("permissionHint") });
     }
@@ -772,7 +776,7 @@ class ModelSettingsDialog extends Modal {
     form.addEventListener("submit", event => {
       event.preventDefault();
       plugin.setModelOptions(model.value, isEffort(effort.value) ? effort.value : undefined,
-        permission?.value === "read-only" ? "read-only" : "workspace-write");
+        permission?.value === "read-only" || codexCanWrite(permission?.value) ? permission.value : "workspace-write");
       this.close();
     });
   }

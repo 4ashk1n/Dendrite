@@ -50,6 +50,10 @@ export class ChatStore {
     return path;
   }
 
+  get agentPath() { return [...this.parts, "Agent"].join("/"); }
+
+  projectDirectory() { return realpath(this.vault); }
+
   agentDirectory() { return this.subdirectory("Agent"); }
 
   documentDirectory() { return this.subdirectory("Sources"); }

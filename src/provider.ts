@@ -6,7 +6,10 @@ import type { QuotaSnapshot, UsagePurpose } from "./usage.ts";
 export const effortLevels = ["none", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
 export type Effort = typeof effortLevels[number];
 export const isEffort = (value: unknown): value is Effort => effortLevels.some(effort => effort === value);
-export type CodexPermission = "read-only" | "workspace-write";
+export type CodexPermission = "read-only" | "workspace-write" | "project-write";
+export function codexCanWrite(permission: unknown): permission is "workspace-write" | "project-write" {
+  return permission === "workspace-write" || permission === "project-write";
+}
 
 export type Request = {
   requestId: string;
@@ -16,6 +19,7 @@ export type Request = {
   autoProjectMemory?: boolean;
   projectTags?: string[];
   agentMemory?: boolean;
+  agentMemoryPath?: string;
   mode: "chat";
   instructions?: string;
   purpose?: Exclude<UsagePurpose, "chat">;

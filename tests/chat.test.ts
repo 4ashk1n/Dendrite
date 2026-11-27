@@ -227,6 +227,7 @@ test("cleans up a persisted in-flight auxiliary attempt after restart", async t 
 test("project memory is handed to the host only after a complete, persisted, writable Codex reply", async () => {
   for (const [provider, permission, complete, expected] of [
     ["codex", "workspace-write", true, true],
+    ["codex", "project-write", true, true],
     ["codex", "workspace-write", false, false],
     ["codex", "read-only", true, false],
     ["mock", "workspace-write", true, false],

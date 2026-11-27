@@ -1,7 +1,7 @@
 import { responsesPayload } from "../src/chatgpt.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { codexArgs, codexInput, codexQuota, codexStructuredReply, ExternalProvider, externalConnection, externalPayload } from "../src/additional-providers.ts";
+import { codexArgs, codexInput, codexQuota, codexStructuredReply, codexWorkspaceScope, ExternalProvider, externalConnection, externalPayload } from "../src/additional-providers.ts";
 import type { Request, StreamEvent } from "../src/provider.ts";
 
 const request: Request = { requestId: "test", model: "test-agent", mode: "chat", instructions: "system",
@@ -71,4 +71,18 @@ test("Codex reserves structured memory for writable chat and separates it from t
   assert.deepEqual(codexStructuredReply(JSON.stringify({ answer: "Done", project_memory: null })),
     { answer: "Done", memory: undefined });
   assert.equal(codexStructuredReply("ordinary progress"), undefined);
+});
+
+test("Codex project writing uses the workspace sandbox and retains the Agent memory path", () => {
+  const project = { ...request, permission: "project-write", agentMemory: true,
+    agentMemoryPath: "Custom/Agent/MEMORY.md", autoProjectMemory: true } as const;
+  assert.equal(codexWorkspaceScope(project), "project");
+  assert.equal(codexArgs(project)[codexArgs(project).indexOf("--sandbox") + 1], "workspace-write");
+  assert.match(codexInput(project), /Custom\/Agent\/MEMORY\.md/u);
+  assert.match(codexInput(project), /current directory is the Obsidian vault/u);
+  assert.ok(codexArgs(project, "schema.json").includes("--output-schema"));
+  const rewrite = { ...project, purpose: "rewrite" } as const;
+  assert.equal(codexWorkspaceScope(rewrite), "agent");
+  assert.equal(codexArgs(rewrite)[codexArgs(rewrite).indexOf("--sandbox") + 1], "read-only");
+  assert.doesNotMatch(codexInput(rewrite), /Custom\/Agent/u);
 });
