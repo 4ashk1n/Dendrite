@@ -50,7 +50,7 @@ export type Branch = {
 };
 export type Scroll = { messageId?: string; offset: number; top: number };
 export type Point = { x: number; y: number };
-export type ContextDocument = Point & { id: string; path: string; vaultNote?: true };
+export type ContextDocument = Point & { id: string; path: string; vaultNote?: true; summaryOf?: string };
 export type NodeLayout = Point & { group?: string };
 export type Camera = Point & { scale: number };
 export type Chat = {
@@ -287,16 +287,25 @@ export function parseChat(raw: string): Chat {
     }
   }
   const documentIds = new Set<string>(), documentPaths = new Set<string>();
+  const summaries = new Map<string, string>();
   if (documents !== undefined) {
     if (!Array.isArray(documents) || documents.length > maxDocuments) throw new Error("Invalid document nodes");
     for (const entry of documents) {
-      const { id, path, x, y, vaultNote } = record(entry);
+      const { id, path, x, y, vaultNote, summaryOf } = record(entry);
       if (!isId(id) || !addId(id) || typeof path !== "string" || !contextDocumentPath(path)
         || documentPaths.has(path) || !coordinate(x) || !coordinate(y)
         || (vaultNote !== undefined && (vaultNote !== true || !/\.md$/iu.test(path)))) throw new Error("Invalid document node");
+      if (summaryOf !== undefined) {
+        if (!isId(summaryOf) || !/\.md$/iu.test(path) || summaries.has(summaryOf)) throw new Error("Invalid document summary");
+        summaries.set(summaryOf, id);
+      }
       documentIds.add(id);
       documentPaths.add(path);
     }
+  }
+  const summaryIds = new Set(summaries.values());
+  for (const source of summaries.keys()) {
+    if (!documentIds.has(source) || summaryIds.has(source)) throw new Error("Invalid document summary source");
   }
   for (const branch of result.branches) {
     const links = branch.documents;

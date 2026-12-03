@@ -1,10 +1,34 @@
 import type { Branch, Chat, ContextDocument, Message, Point } from "./domain.ts";
-import { safeMarkdown } from "./markdown.ts";
+import { markdownLabel, safeMarkdown } from "./markdown.ts";
 
 export const nodeWidth = 200;
 export const nodeHeight = 86;
 export const headerWidth = 242;
 export const headerHeight = 106;
+
+export const documentTitle = (path: string) => path.split("/").at(-1) ?? path;
+export type TitleMeasure = (text: string) => number;
+
+export function graphTitleHeight(title: string, measure: TitleMeasure = text => Array.from(text).length * 12,
+  branch = false, subtitle = false) {
+  // Both title card styles provide at least 206 px between their inline borders.
+  const limit = 200;
+  let lines = 1, used = 0;
+  const space = measure(" ");
+  for (const word of title.split(/\s+/u)) {
+    const width = measure(word);
+    if (used && used + space + width > limit) { lines++; used = 0; }
+    if (used) used += space;
+    if (width > limit) {
+      for (const char of word) {
+        const charWidth = measure(char);
+        if (used + charWidth > limit) { lines++; used = 0; }
+        used += charWidth;
+      }
+    } else used += width;
+  }
+  return Math.max(branch ? headerHeight : nodeHeight, 52 + 24 * lines + (subtitle ? 40 : 0));
+}
 
 export type GraphNode = Point & {
   branch: Branch; width: number; height: number; group?: string;
@@ -80,16 +104,18 @@ export const branchPalette = [
   ["--color-green", "#3b9f5e"], ["--color-orange", "#cc7620"],
 ] as const;
 export type ConversationEdge = Omit<GraphEdge, "kind"> & {
-  kind: GraphEdge["kind"] | "message" | "reply" | "document" | "memory-origin" | "memory-link" | "memory-context"; detached?: boolean; path?: boolean;
+  kind: GraphEdge["kind"] | "message" | "reply" | "document" | "memory-origin" | "memory-link" | "memory-context" | "document-summary"; detached?: boolean; path?: boolean;
 };
 
-/** Fixed-size cards form sorted lanes, so pan and zoom only visit intersecting ranges. */
+/** Sorted card rows bound the work done when panning or zooming. */
 export class GraphViewport {
   private readonly rows: [number, ConversationNode[]][];
+  private maxHeight = 0;
 
   constructor(nodes: ConversationNode[]) {
     const rows = new Map<number, ConversationNode[]>();
     for (const node of nodes) {
+      this.maxHeight = Math.max(this.maxHeight, node.height);
       let row = rows.get(node.y);
       if (!row) rows.set(node.y, row = []);
       row.push(node);
@@ -100,7 +126,7 @@ export class GraphViewport {
 
   query(left: number, top: number, right: number, bottom: number) {
     const visible: ConversationNode[] = [];
-    for (let i = this.lowerBound(this.rows, top - headerHeight, row => row[0]); i < this.rows.length; i++) {
+    for (let i = this.lowerBound(this.rows, top - this.maxHeight, row => row[0]); i < this.rows.length; i++) {
       const [y, row] = this.rows[i];
       if (y > bottom) break;
       for (let j = this.lowerBound(row, left - headerWidth, node => node.x); j < row.length && row[j].x <= right; j++) {
@@ -125,7 +151,7 @@ export class GraphViewport {
 export const draftNodeId = (branchId: string) => "draft-" + branchId;
 export const pairGap = 100;
 
-export function conversationGraph(chat: Chat, showArchived = false, memory: MemoryRecord[] = []) {
+export function conversationGraph(chat: Chat, showArchived = false, memory: MemoryRecord[] = [], measure?: TitleMeasure) {
   const base = graphProjection(chat);
   const nodes: ConversationNode[] = [];
   const edges: ConversationEdge[] = [];
@@ -149,7 +175,9 @@ export function conversationGraph(chat: Chat, showArchived = false, memory: Memo
     const lane = Math.max(nextLane, branch.parentId ? (columns.get(branch.parentId) ?? 0) + 320 : 0);
     nextLane = lane + 320;
     const defaultY = anchor?.y ?? 0;
-    const header = { ...node, id: branch.id, x: saved?.x ?? lane, y: saved?.y ?? defaultY, width: headerWidth, height: headerHeight };
+    const height = graphTitleHeight(markdownLabel(branch.title), measure, true, !!node.group);
+    const header = { ...node, id: branch.id, x: saved?.x ?? lane, y: saved?.y ?? defaultY, width: headerWidth, height };
+    const firstTurn = height + 24;
     columns.set(branch.id, lane);
     const section: ConversationChatNode[] = [header];
     let previous = branch.id;
@@ -157,12 +185,12 @@ export function conversationGraph(chat: Chat, showArchived = false, memory: Memo
       const savedUser = chat.ui.messageNodes?.[turn.user.id];
       const savedReply = chat.ui.messageNodes?.[turn.assistant.id];
       const top = savedUser ?? (savedReply && { x: savedReply.x, y: savedReply.y - pairGap })
-        ?? { x: header.x, y: header.y + 130 + turnIndex * 232 };
+        ?? { x: header.x, y: header.y + firstTurn + turnIndex * 232 };
       for (const message of [turn.user, turn.assistant]) {
         const reply = message.role === "assistant";
         const point = { x: top.x, y: top.y + (reply ? pairGap : 0) };
         section.push({ ...header, ...point, id: message.id, width: nodeWidth, height: nodeHeight, message, mateId: reply ? turn.user.id : turn.assistant.id });
-        points.set(message.id, { x: lane, y: defaultY + 130 + turnIndex * 232 + (reply ? pairGap : 0) });
+        points.set(message.id, { x: lane, y: defaultY + firstTurn + turnIndex * 232 + (reply ? pairGap : 0) });
         edges.push({ id: "next-" + message.id, from: previous, to: message.id, kind: message.role === "assistant" ? "reply" : "message" });
         previous = message.id;
       }
@@ -170,7 +198,7 @@ export function conversationGraph(chat: Chat, showArchived = false, memory: Memo
     if (!showArchived && (branch.archived || (branch.id === chat.conversation.rootBranchId && chat.ui.hideRootOnGraph))) continue;
     if (branch.merges.some(merge => merge.nextTurn && merge.afterTurns === branch.turns.length)) {
       const id = draftNodeId(branch.id);
-      section.push({ ...header, id, width: nodeWidth, height: nodeHeight, draft: true, y: header.y + 130 + branch.turns.length * 232 });
+      section.push({ ...header, id, width: nodeWidth, height: nodeHeight, draft: true, y: header.y + firstTurn + branch.turns.length * 232 });
       edges.push({ id: "next-" + id, from: previous, to: id, kind: "message" });
     }
     sections.set(branch.id, section);
@@ -185,7 +213,11 @@ export function conversationGraph(chat: Chat, showArchived = false, memory: Memo
     });
   }
   const documents = chat.ui.documents ?? [];
-  for (const document of documents) nodes.push({ ...document, document, width: nodeWidth, height: nodeHeight });
+  for (const document of documents) nodes.push({ ...document, document, width: headerWidth,
+    height: graphTitleHeight(documentTitle(document.path), measure) });
+  for (const { id, summaryOf } of documents) {
+    if (summaryOf) edges.push({ id: "summary-" + id, from: summaryOf, to: id, kind: "document-summary" });
+  }
   for (const branch of chat.branches) {
     for (const id of branch.documents ?? []) {
       edges.push({ id: "document-" + id + "-" + branch.id, from: id, to: branch.id, kind: "document" });
@@ -201,17 +233,17 @@ export function conversationGraph(chat: Chat, showArchived = false, memory: Memo
     if (!chatNodes.get(source.branchId)) return [];
     return [source.messageId && chatNodes.has(source.messageId) ? source.messageId : source.branchId];
   })]));
-  const left = nodes.reduce((value, node) => Math.min(value, node.x), 0) - nodeWidth - 64;
-  const slots = new Set<number>();
-  for (const note of selected) {
-    const origin = originIds.get(note.id)?.[0];
-    const top = origin ? chatNodes.get(origin)?.y ?? 0 : 0;
-    let slot = Math.round(top / 110);
-    while (slots.has(slot)) slot++;
-    slots.add(slot);
+  const left = nodes.reduce((value, node) => Math.min(value, node.x), 0) - headerWidth - 64;
+  const notesByOrigin = selected.map(note => ({ note, y: chatNodes.get(originIds.get(note.id)?.[0] ?? "")?.y ?? 0 }))
+    .sort((a, b) => a.y - b.y);
+  let nextNoteY = -Infinity;
+  for (const { note, y } of notesByOrigin) {
     const id = "memory-" + note.id;
-    const position = chat.ui.messageNodes?.[note.id] ?? { x: left, y: slot * 110 };
-    nodes.push({ id, ...position, width: nodeWidth, height: nodeHeight,
+    const height = graphTitleHeight(note.title, measure);
+    const saved = chat.ui.messageNodes?.[note.id];
+    const position = saved ?? { x: left, y: Math.max(Math.round(y / 110) * 110, nextNoteY) };
+    if (!saved) nextNoteY = position.y + height + 24;
+    nodes.push({ id, ...position, width: headerWidth, height,
       document: { id, path: note.path, ...position }, memory: note });
     for (const from of new Set(originIds.get(note.id))) edges.push({ id: "origin-" + from + "-" + id, from, to: id, kind: "memory-origin" });
     const related = new Set([...note.links, ...(note.projectId ? [note.projectId] : [])]);

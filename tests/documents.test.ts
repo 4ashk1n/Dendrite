@@ -91,3 +91,22 @@ test("a large attached document contributes a budgeted excerpt while retaining r
   assert.equal(excluded.parts.find(item => item.id === "document:a")?.reason, "disabled");
   assert.ok(!excluded.messages.some(message => message.content.includes("spec.pdf")));
 });
+
+test("file summary nodes retain provenance and replace inputs only in the chosen branch", async () => {
+  const controller = new ChatController(newChat(), { save: async () => {} });
+  const original = controller.addDocument("Dendrite/Sources/report.docx", { x: 0, y: 0 });
+  const note = controller.addDocument("Dendrite/Sources/summary.md", { x: 0, y: 110 }, undefined, original.id);
+  controller.setDocumentLink(controller.root, original.id, true);
+  const reload = () => parseChat(JSON.stringify(controller.chat));
+  assert.deepEqual(reload().branches[0].documents, [original.id]);
+  assert.ok(conversationGraph(reload()).edges.some(edge => edge.kind === "document-summary" && edge.from === original.id && edge.to === note.id));
+  controller.useDocumentSummary(controller.root, original, note);
+  assert.deepEqual(reload().branches[0].documents, [note.id]);
+  const edges = conversationGraph(reload()).edges;
+  assert.ok(edges.some(edge => edge.kind === "document" && edge.from === note.id && edge.to === controller.root.id));
+  assert.ok(!edges.some(edge => edge.kind === "document" && edge.from === original.id));
+  controller.removeDocument(original);
+  assert.equal(reload().ui.documents?.[0].summaryOf, undefined);
+  assert.deepEqual(reload().branches[0].documents, [note.id]);
+  await controller.dispose();
+});

@@ -336,3 +336,21 @@ test("edge and viewport geometry use the rendered bounds of larger and moved car
   assert.ok(card.controlA.x < card.first.x && card.controlB.x > card.last.x);
   assert.deepEqual(edgeCurve(upper, lower, false, false, 0.4).first, { x: 460, y: 53 });
 });
+
+test("long card titles expand the layout and stay visible along the bottom edge", () => {
+  const chat = newChat();
+  const branch = chat.branches[0];
+  branch.title = "Длинное название ветки, которое полностью видно даже при переносе слов на несколько строк";
+  const turn = addTurn(branch, "Question", "Answer");
+  const id = randomUUID();
+  chat.ui.documents = [{ id, path: "Documents/" + "Ш".repeat(80) + ".docx", x: -400, y: 0 }];
+  const { nodes } = conversationGraph(chat);
+  const header = nodes.find(node => node.id === branch.id)!;
+  const document = nodes.find(node => node.id === id)!;
+  const question = nodes.find(node => node.id === turn.user.id)!;
+  assert.ok(header.height > headerHeight);
+  assert.ok(question.y >= header.y + header.height + 24);
+  assert.ok(document.height > headerHeight);
+  assert.deepEqual(new GraphViewport(nodes).query(document.x, document.y + document.height - 1,
+    document.x + 1, document.y + document.height + 1), [document]);
+});

@@ -1,6 +1,24 @@
 import { getLanguage } from "obsidian";
 
 const en = {
+  authCallbackInvalid: "Invalid sign-in response.",
+  authCallbackReturn: "Return to Dendrite.",
+  uiLanguage: "Interface language",
+  uiLanguageAutomatic: "Follow Obsidian",
+  uiLanguageHint: "Applies to Dendrite after restarting Obsidian.",
+  contextExtraModes: "More modes",
+  fileSummary: "Create Markdown summary",
+  fileSummaryOffer: "Save a short Markdown summary and use it as context for future requests.",
+  fileSummaryModelHint: "Generation sends the extracted text to the selected provider. For large files only the beginning is used.",
+  fileSummaryGenerate: "Generate draft",
+  fileSummaryDraft: "Markdown draft",
+  fileSummaryUse: "Use summary in this branch",
+  fileSummaryUnavailable: "The file contains no readable text for a summary.",
+  fileSummarySave: "Save summary",
+  fileSummarySaved: "Markdown summary saved",
+  fileSummaryExcerpt: "Summary of an excerpt. The original file is longer.",
+  fileSummarySource: "Original file",
+  fileSummaryEdge: "File summary",
   name: "Dendrite chat",
   mock: "Mock · local test",
   plan: "Using ChatGPT plan",
@@ -368,7 +386,6 @@ const en = {
   isolatedHint: "Only your question and the source quote.",
   linked: "Linked context",
   linkedHint: "Use attached sources, global preferences and up to three recent turns within a small automatic budget.",
-  dendriteSpaces: "Dendrite spaces",
   defaultDendriteSpace: "Main space",
   newDendriteSpace: "New Dendrite space",
   dendriteSpaceBusy: "Finish or stop the current request before switching spaces.",
@@ -422,6 +439,24 @@ const en = {
 type Key = keyof typeof en;
 
 const ru: Record<Key, string> = {
+  authCallbackInvalid: "Недействительный ответ при входе.",
+  authCallbackReturn: "Вернитесь в Dendrite.",
+  uiLanguage: "Язык интерфейса",
+  uiLanguageAutomatic: "Как в Obsidian",
+  uiLanguageHint: "Язык Dendrite изменится после перезапуска Obsidian.",
+  contextExtraModes: "Другие режимы",
+  fileSummary: "Создать Markdown-конспект",
+  fileSummaryOffer: "Сохраните краткий конспект в Markdown и используйте его в следующих запросах.",
+  fileSummaryModelHint: "Извлечённый текст будет отправлен выбранному провайдеру. Для больших файлов используется только начало.",
+  fileSummaryGenerate: "Составить черновик",
+  fileSummaryDraft: "Черновик Markdown",
+  fileSummaryUse: "Использовать конспект в этой ветке",
+  fileSummaryUnavailable: "В файле нет текста, доступного для конспекта.",
+  fileSummarySave: "Сохранить конспект",
+  fileSummarySaved: "Конспект сохранён в Markdown",
+  fileSummaryExcerpt: "Конспект фрагмента. Исходный файл длиннее.",
+  fileSummarySource: "Исходный файл",
+  fileSummaryEdge: "Конспект файла",
   name: "Чат Dendrite",
   mock: "Mock · локальная проверка",
   plan: "Используется подписка ChatGPT",
@@ -789,7 +824,6 @@ const ru: Record<Key, string> = {
   isolatedHint: "Только ваш вопрос и исходная цитата.",
   linked: "Связанный контекст",
   linkedHint: "Подключённые источники, глобальные предпочтения и до трёх недавних пар сообщений в рамках небольшого автоматического бюджета.",
-  dendriteSpaces: "Пространства Dendrite",
   defaultDendriteSpace: "Основное пространство",
   newDendriteSpace: "Новое пространство Dendrite",
   dendriteSpaceBusy: "Завершите или остановите текущий запрос перед сменой пространства.",
@@ -840,6 +874,19 @@ const ru: Record<Key, string> = {
   entriesCount: "Записи",
 };
 
+export type UiLanguage = "auto" | "en" | "ru";
+let preference: UiLanguage = "auto";
+
+export function uiLanguagePreference(value: unknown): UiLanguage {
+  return value === "en" || value === "ru" ? value : "auto";
+}
+
+export function setUiLanguage(value: unknown) { preference = uiLanguagePreference(value); }
+
+export function uiLanguage() {
+  return preference === "auto" ? (getLanguage().startsWith("ru") ? "ru" : "en") : preference;
+}
+
 export function t(key: Key): string {
-  return getLanguage().startsWith("ru") ? ru[key] : en[key];
+  return uiLanguage() === "ru" ? ru[key] : en[key];
 }

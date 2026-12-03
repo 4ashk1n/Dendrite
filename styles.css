@@ -511,6 +511,9 @@
 .dendrite-inspector-modal h3,
 .dendrite-mode-field legend { margin: 0 0 var(--d-space-2); font-size: 15px; font-weight: 650; }
 .dendrite-mode-field { min-width: 0; margin: 0; padding: 0; border: 0; }
+.dendrite-extra-modes { margin-block-start: 8px; }
+.dendrite-extra-modes > summary { cursor: pointer; color: var(--text-muted); padding: 4px 0; }
+.dendrite-extra-modes[open] > summary { margin-block-end: 8px; }
 .dendrite-mode-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(100px, 1fr)); gap: var(--d-space-2); }
 .dendrite-mode-card {
   display: grid; align-content: start; gap: var(--d-space-1); position: relative;
@@ -803,7 +806,6 @@
   font-size: 15px;
   font-weight: 650;
 }
-.dendrite .dendrite-graph-card > button.dendrite-graph-node.is-chat strong { max-width: calc(100% - 70px); }
 .dendrite .dendrite-graph-card > button.dendrite-graph-node.is-draft { border-style: dashed; }
 .dendrite-graph-preview .markdown-rendered { pointer-events: none; line-height: 1.45; }
 .dendrite-graph-preview .markdown-rendered :is(p,pre,ul,ol,h1,h2,h3) { margin: 0 0 3px; font-size: inherit; }
@@ -819,7 +821,6 @@
 .dendrite-part-list > summary { padding: 9px 12px; cursor: pointer; color: var(--text-normal); }
 .dendrite-part-list { border: 1px solid var(--background-modifier-border); border-radius: 10px; }
 
-.dendrite-graph-node > strong .markdown-rendered p { margin: 0; overflow: hidden; text-overflow: ellipsis; }
 .dendrite-search-row small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 .menu:has(.dendrite-menu-title) {
@@ -861,13 +862,6 @@
   padding: 16px;
   justify-content: center;
   font-size: 17px;
-}
-.dendrite .dendrite-graph-card > button.dendrite-graph-node.is-chat .dendrite-graph-card-heading strong {
-  max-width: 100%;
-  padding-inline-end: 38px;
-  display: block;
-  text-overflow: ellipsis;
-  overflow: hidden;
 }
 .dendrite .dendrite-graph-card > input.dendrite-node-rename {
   position: absolute;
@@ -967,3 +961,32 @@
 .dendrite-source-rows:empty { display: none; }
 .dendrite-context-disclosure { padding: 9px 11px; }
 .dendrite-context-disclosure small { display: block; margin-inline-start: 12px; margin-top: 2px; }
+
+.dendrite .dendrite-graph-card > button.dendrite-graph-node:is(.is-chat, .is-document) {
+  justify-content: start;
+  padding: 32px 14px 12px;
+  gap: 4px;
+  font-family: var(--font-interface);
+  font-size: 16px;
+}
+.dendrite .dendrite-graph-card > button.dendrite-graph-node:is(.is-chat, .is-document) .dendrite-graph-card-heading strong {
+  display: block;
+  max-width: none;
+  padding: 0;
+  overflow: visible;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 22px;
+  font-weight: 700;
+}
+.dendrite-graph-card-heading .markdown-rendered :is(p, pre, ul, ol, h1, h2, h3, h4, h5, h6) {
+  margin: 0;
+  font-size: inherit;
+  line-height: inherit;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.dendrite-summary-offer { display: grid; gap: 8px; }
+.dendrite-summary-offer button { justify-self: start; }
+.edge-document-summary { --edge-color: var(--text-muted); }

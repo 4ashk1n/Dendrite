@@ -1,5 +1,5 @@
 import { Menu, setIcon, setTooltip } from "obsidian";
-import { t } from "./i18n.ts";
+import { t, uiLanguage } from "./i18n.ts";
 import type Dendrite from "./main.ts";
 
 export type MenuAction = {
@@ -59,6 +59,7 @@ export function menuButton(parent: HTMLElement, icon: string, label: string, act
 }
 
 export function workspaceHeader(parent: HTMLElement, plugin: Dendrite, selected: "chat" | "graph" | "memory") {
+  parent.setAttribute("lang", uiLanguage());
   const header = parent.createEl("header", { cls: "dendrite-workspace-header" });
   const brand = header.createDiv("dendrite-brand");
   setIcon(brand.createSpan({ attr: { "aria-hidden": "true" } }), "sprout");
@@ -75,7 +76,7 @@ export function workspaceHeader(parent: HTMLElement, plugin: Dendrite, selected:
   }
   const actions = header.createDiv("dendrite-workspace-actions");
   const space = plugin.spaces.find(item => item.id === plugin.activeSpace);
-  menuButton(actions, "folders", space?.name ?? t("dendriteSpaces"), () => [
+  menuButton(actions, "folders", space?.name ?? t("defaultDendriteSpace"), () => [
     { icon: "folder", label: t("defaultDendriteSpace"), checked: !plugin.activeSpace,
       run: () => { void plugin.switchSpace(undefined, selected); } },
     ...plugin.spaces.map(item => ({ icon: "folder", label: item.name, checked: item.id === plugin.activeSpace,

@@ -232,13 +232,15 @@ export class ChatController {
     this.graphChanged();
   }
 
-  addDocument(path: string, position: Point, vaultNote?: true) {
+  addDocument(path: string, position: Point, vaultNote?: true, summaryOf?: string) {
     if (this.disposed || !contextDocumentPath(path)) throw new Error("Invalid document path");
     const documents = this.chat.ui.documents ??= [];
     const existing = documents.find(document => document.path === path);
     if (existing) return existing;
     if (documents.length >= maxDocuments) throw new Error("Too many document nodes");
-    const node = { id: randomUUID(), path, ...position, ...(vaultNote ? { vaultNote } : {}) };
+    if (summaryOf && (!/\.md$/iu.test(path) || !documents.some(document => document.id === summaryOf && !document.summaryOf)
+      || documents.some(document => document.summaryOf === summaryOf))) throw new Error("Invalid document summary");
+    const node = { id: randomUUID(), path, ...position, ...(vaultNote ? { vaultNote } : {}), ...(summaryOf ? { summaryOf } : {}) };
     documents.push(node);
     this.graphChanged();
     return node;
@@ -260,9 +262,20 @@ export class ChatController {
     this.graphChanged();
   }
 
+  useDocumentSummary(branch: Branch, original: ContextDocument, summary: ContextDocument) {
+    if (this.disposed || branch.archived || !this.chat.branches.includes(branch) || summary.summaryOf !== original.id
+      || !this.chat.ui.documents?.includes(summary)) return;
+    const links = branch.documents ?? [];
+    if (!links.includes(original.id)) { this.setDocumentLink(branch, summary.id, true); return; }
+    branch.documents = [...new Set(links.map(id => id === original.id ? summary.id : id))];
+    if (branch.context) branch.context.excluded = branch.context.excluded.filter(id => id !== documentSourceId(original.id));
+    this.graphChanged();
+  }
+
   removeDocument(document: ContextDocument) {
     if (this.disposed || !this.chat.ui.documents?.includes(document)) return;
     this.chat.ui.documents = this.chat.ui.documents.filter(item => item !== document);
+    for (const item of this.chat.ui.documents) if (item.summaryOf === document.id) delete item.summaryOf;
     for (const branch of this.chat.branches) {
       branch.documents = branch.documents?.filter(id => id !== document.id);
       if (branch.context?.excluded.includes(documentSourceId(document.id))) {

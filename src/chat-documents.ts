@@ -4,7 +4,7 @@ import type { ChatController } from "./controller.ts";
 import { DocumentPicker } from "./document-picker.ts";
 import { documentAccept } from "./documents.ts";
 import type { Branch } from "./domain.ts";
-import { conversationGraph, GraphViewport, nodeHeight, nodeWidth } from "./graph.ts";
+import { conversationGraph, documentTitle, graphTitleHeight, GraphViewport, headerWidth } from "./graph.ts";
 import { t } from "./i18n.ts";
 import type Dendrite from "./main.ts";
 import { iconButton, menuButton } from "./ui.ts";
@@ -49,10 +49,11 @@ export class ChatDocuments {
             const target = graph.nodes.find(node => node.id === this.branch.id);
             if (!target) break;
             const index = new GraphViewport(graph.nodes);
-            const x = Math.max(-1e9, target.x - nodeWidth - 42);
-            let y = Math.min(1e9 - 100 * (nodeHeight + 24), target.y);
-            for (let n = 0; n < 100 && index.query(x - 12, y - 12, x + nodeWidth + 12, y + nodeHeight + 12).length; n++) {
-              y += nodeHeight + 24;
+            const height = graphTitleHeight(documentTitle(path));
+            const x = Math.max(-1e9, target.x - headerWidth - 42);
+            let y = Math.min(1e9 - 100 * (height + 24), target.y);
+            for (let n = 0; n < 100 && index.query(x - 12, y - 12, x + headerWidth + 12, y + height + 12).length; n++) {
+              y += height + 24;
             }
             const node = this.controller.addDocument(path, { x, y });
             this.controller.setDocumentLink(this.branch, node.id, true);

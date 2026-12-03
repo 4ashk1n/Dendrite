@@ -10,7 +10,7 @@ import { validContext } from "./domain.ts";
 import type { Branch } from "./domain.ts";
 import { projectMemoryCommand } from "./memory.ts";
 import { markdownLabel } from "./markdown.ts";
-import { t } from "./i18n.ts";
+import { t, uiLanguage } from "./i18n.ts";
 import type Dendrite from "./main.ts";
 import type { ContextPreview } from "./main.ts";
 import { approvedFolders } from "./memory.ts";
@@ -124,10 +124,18 @@ export class ContextInspector extends Modal {
     this.modalEl.addClass("dendrite-inspector-modal");
     const cards = this.contentEl.createEl("fieldset", { cls: "dendrite-mode-field" });
     cards.createEl("legend", { text: t("contextMode") });
-    const grid = cards.createDiv("dendrite-mode-grid");
+    const primary = cards.createDiv("dendrite-mode-grid");
+    const extra = cards.createEl("details", { cls: "dendrite-extra-modes" });
+    extra.open = settings.mode !== "linked" && settings.mode !== "full";
+    const extraLabel = extra.createEl("summary");
+    const showSelected = (mode: ContextSettings["mode"]) => extraLabel.setText(t("contextExtraModes")
+      + (mode === "linked" || mode === "full" ? "" : " · " + t(mode)));
+    showSelected(settings.mode);
+    const secondary = extra.createDiv("dendrite-mode-grid");
     const marks = { full: "layers", smart: "sparkles", minimal: "minus", isolated: "focus", manual: "list-checks", linked: "link-2" } as const;
     const descriptions = { full: "fullHint", smart: "smartHint", minimal: "minimalHint", isolated: "isolatedHint", manual: "manualHint", linked: "linkedHint" } as const;
-    for (const mode of modes) {
+    for (const mode of ["linked", "full", ...modes.filter(mode => mode !== "linked" && mode !== "full")] as const) {
+      const grid = mode === "linked" || mode === "full" ? primary : secondary;
       const card = grid.createEl("label", { cls: "dendrite-mode-card" });
       const radio = card.createEl("input", { attr: { type: "radio", name: "dendrite-context-mode", value: mode } });
       radio.checked = settings.mode === mode;
@@ -136,7 +144,10 @@ export class ContextInspector extends Modal {
       card.createEl("strong", { text: t(mode) });
       card.createEl("small", { text: t(descriptions[mode]) });
       radio.addEventListener("change", () => {
-        if (radio.checked) this.setSettings({ ...(this.branch.context ?? defaultContext), mode });
+        if (radio.checked) {
+          showSelected(mode);
+          this.setSettings({ ...(this.branch.context ?? defaultContext), mode });
+        }
       });
     }
     const pins = this.contentEl.createDiv("dendrite-inspector-pins");
@@ -258,7 +269,7 @@ export class ContextInspector extends Modal {
     const top = budget.createDiv("dendrite-budget-header");
     top.createEl("strong", { text: t("contextEstimate") });
     const available = plan.allowance;
-    top.createSpan({ text: plan.tokens.toLocaleString() + " / " + available.toLocaleString() + " " + t("contextTokenUnit") });
+    top.createSpan({ text: plan.tokens.toLocaleString(uiLanguage()) + " / " + available.toLocaleString(uiLanguage()) + " " + t("contextTokenUnit") });
     const meter = budget.createEl("progress", { attr: { max: available, value: Math.min(plan.tokens, available),
       "aria-label": t("contextEstimate") } });
     meter.classList.toggle("is-overflow", plan.overflow);
@@ -298,7 +309,7 @@ export class ContextInspector extends Modal {
         const header = details.createEl("summary");
         header.createSpan({ text: t(item.kind) + label });
         const reason = Object.hasOwn(reasons, item.reason) ? reasons[item.reason as keyof typeof reasons] : item.reason;
-        header.createEl("small", { text: t(item.reason === "included" && item.excerpted ? "contextDocumentExcerpt" : reason) + (item.tokens ? " · " + item.tokens.toLocaleString() + " " + t("contextTokenUnit") : "") });
+        header.createEl("small", { text: t(item.reason === "included" && item.excerpted ? "contextDocumentExcerpt" : reason) + (item.tokens ? " · " + item.tokens.toLocaleString(uiLanguage()) + " " + t("contextTokenUnit") : "") });
         if (!item.required && ["included", "disabled", "budget"].includes(item.reason)) {
           const checkbox = row.createEl("input", { attr: { type: "checkbox", role: "switch" } });
           labelAction(checkbox, t("contextPartToggle") + " · " + t(item.kind) + label);

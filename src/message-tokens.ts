@@ -1,6 +1,5 @@
-import { getLanguage } from "obsidian";
 import type { Turn } from "./domain.ts";
-import { t } from "./i18n.ts";
+import { t, uiLanguage } from "./i18n.ts";
 import { compactTokenCount, messageTokenCount } from "./usage.ts";
 
 export function renderMessageTokens(element: HTMLElement, answer: Turn["assistant"], role: "user" | "assistant") {
@@ -8,7 +7,7 @@ export function renderMessageTokens(element: HTMLElement, answer: Turn["assistan
   element.hidden = !usage;
   if (!usage) return;
   const { count, estimated } = usage;
-  const lang = getLanguage();
+  const lang = uiLanguage();
   const text = (estimated ? "≈" : "") + compactTokenCount(count, lang.startsWith("ru"));
   if (element.textContent === text && element.dataset.count === String(count)) return;
   element.setText(text);

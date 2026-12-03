@@ -35,6 +35,7 @@ function openCallback(
   state: string,
   signal: AbortSignal,
   launch: (redirect: string) => void | Promise<void>,
+  messages: { invalid: string; done: string },
 ): Promise<{ code: string; client: string | null; redirect: string }> {
   signal.throwIfAborted();
   return new Promise((resolve, reject) => {
@@ -48,13 +49,13 @@ function openCallback(
       res.setHeader("Content-Type", "text/plain; charset=utf-8");
       if (finished || req.method !== "GET" || params.get("state") !== state) {
         res.statusCode = 400;
-        res.end("Invalid callback / Недействительный ответ.");
+        res.end(messages.invalid);
         return;
       }
       const code = params.get("code");
       const client = params.get("client_id");
       res.once("finish", () => server.closeAllConnections());
-      res.end("Return to Dendrite / Вернитесь в Dendrite.");
+      res.end(messages.done);
       finish(params.has("error") || !code ? new ProviderError("consent") : undefined, code, client);
     });
     function finish(error?: unknown, code?: string | null, client?: string | null) {
@@ -99,6 +100,7 @@ export class ChatGptAuth {
     private readonly http: Http = openAiHttp,
     private readonly sessions?: SessionStore,
     private readonly persistenceError: () => void = () => {},
+    private readonly callbackMessages = { invalid: "Invalid sign-in response.", done: "Return to Dendrite." },
   ) {}
 
   async restore() {
@@ -241,7 +243,7 @@ export class ChatGptAuth {
         });
         if (!previous) params.set("agent_name_hint", "Dendrite");
         return this.openBrowser(authorize + "?" + params);
-      });
+      }, this.callbackMessages);
       const client = callback.client ?? previous?.client;
       if (!client || !clientPattern.test(client) || (previous && client !== previous.client)) {
         throw new ProviderError("auth");

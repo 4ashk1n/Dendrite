@@ -1,6 +1,6 @@
-import { Component, getLanguage } from "obsidian";
+import { Component } from "obsidian";
 import { usageSettings } from "./chatgpt.ts";
-import { t } from "./i18n.ts";
+import { t, uiLanguage } from "./i18n.ts";
 import type Dendrite from "./main.ts";
 import { dailyUsage, dashboardUsage, measurements, quotaWindows } from "./usage.ts";
 import type { QuotaSnapshot, Totals, UsageEvent } from "./usage.ts";
@@ -94,13 +94,13 @@ export class UsageBar extends Component {
   }
 
   private date(timestamp: number) {
-    return new Intl.DateTimeFormat(getLanguage(), { dateStyle: "medium", timeStyle: "short" }).format(timestamp);
+    return new Intl.DateTimeFormat(uiLanguage(), { dateStyle: "medium", timeStyle: "short" }).format(timestamp);
   }
 
   private duration(ms: number) {
     const hours = ms / 3_600_000;
     const unit = hours % 24 === 0 ? "day" : hours >= 1 ? "hour" : "minute";
-    return new Intl.NumberFormat(getLanguage(), { style: "unit", unit, maximumFractionDigits: 1 })
+    return new Intl.NumberFormat(uiLanguage(), { style: "unit", unit, maximumFractionDigits: 1 })
       .format(unit === "day" ? hours / 24 : unit === "hour" ? hours : hours * 60);
   }
 
@@ -115,7 +115,7 @@ export class UsageBar extends Component {
     for (const window of windows) {
       const percent = window.percent;
       const period = this.duration(window.durationMs);
-      const display = percent === undefined ? "—" : new Intl.NumberFormat(getLanguage(), { style: "percent", maximumFractionDigits: 1 })
+      const display = percent === undefined ? "—" : new Intl.NumberFormat(uiLanguage(), { style: "percent", maximumFractionDigits: 1 })
         .format(percent / 100);
       const ring = button.createSpan({ cls: "dendrite-quota-ring", text: percent === undefined ? "—" : "", attr: { "aria-hidden": "true" } });
       if (percent !== undefined) {
@@ -148,7 +148,7 @@ export class UsageBar extends Component {
       ["inputTokens", counts.input], ["outputTokens", counts.output],
       ["cachedTokens", counts.cached], ["reasoningTokens", counts.reasoning],
     ] as const;
-    return data.flatMap(([key, number]) => number === undefined ? [] : [t(key) + " " + number.toLocaleString(getLanguage())]).join(" · ");
+    return data.flatMap(([key, number]) => number === undefined ? [] : [t(key) + " " + number.toLocaleString(uiLanguage())]).join(" · ");
   }
 
   private renderUsage(events: UsageEvent[]) {

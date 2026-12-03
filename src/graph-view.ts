@@ -1,14 +1,19 @@
+import { posix } from "node:path";
 import { Component, ItemView, MarkdownRenderer, Notice, setIcon } from "obsidian";
 import type { WorkspaceLeaf } from "obsidian";
 import { actionButton, MergeDialog, TextDialog } from "./branch-dialogs.ts";
 import { DocumentPicker, DocumentPreview } from "./document-picker.ts";
+import { DocumentSummaryDialog } from "./document-summary.ts";
+import { contextLimits, maxDocuments } from "./context-types.ts";
+import { DraftToolError } from "./draft-tools.ts";
+import { ProviderError } from "./provider.ts";
 import { makeAnchor } from "./domain.ts";
-import type { Branch, Camera, Message, Point } from "./domain.ts";
+import type { Branch, Camera, ContextDocument, Message, Point } from "./domain.ts";
 import { runningBadge, updateRunTime } from "./generation-ui.ts";
 import { GraphDetail } from "./graph-detail.ts";
 import { GraphComposer } from "./graph-composer.ts";
 import { GraphMinimap } from "./graph-minimap.ts";
-import { branchPalette, conversationGraph, draftNodeId, edgeCurve, graphBounds, GraphViewport, nodeHeight, nodeWidth } from "./graph.ts";
+import { branchPalette, conversationGraph, documentTitle, draftNodeId, edgeCurve, graphBounds, graphTitleHeight, GraphViewport, headerWidth } from "./graph.ts";
 import type { ConversationEdge, ConversationNode } from "./graph.ts";
 import { renderMessageTokens } from "./message-tokens.ts";
 import { markdownLabel, safeMarkdown } from "./markdown.ts";
@@ -33,6 +38,7 @@ export class GraphView extends ItemView {
   private composerObserver?: ResizeObserver;
   private undoBar!: HTMLElement;
   private undoRemove?: () => void;
+  private summaryNotice?: Notice;
   private showArchive = false;
   private showMemory = true;
   private unsubscribeMemory?: () => void;
@@ -117,7 +123,7 @@ export class GraphView extends ItemView {
     legend.createEl("strong", { text: t("graphLegend") });
     const items = legend.createDiv();
     for (const [kind, name] of [["branch", "branch"], ["revision", "revisionEdge"], ["merge", "mergeEdge"], ["document", "document"], ["memory-origin", "graphSavedFrom"],
-      ["memory-link", "graphWikiLink"], ["memory-context", "graphMemoryContext"]] as const) {
+      ["memory-link", "graphWikiLink"], ["memory-context", "graphMemoryContext"], ["document-summary", "fileSummaryEdge"]] as const) {
       items.createSpan({ cls: "dendrite-edge-key edge-" + kind, text: t(name) });
     }
     menuButton(tools, "ellipsis", t("graphTools"), () => [
@@ -164,8 +170,8 @@ export class GraphView extends ItemView {
     }, { signal });
     this.observer = new ResizeObserver(() => { if (!this.camera) this.fit(); else this.schedulePaint(); });
     this.registerEvent(this.app.workspace.on("css-change", () => {
-      this.minimap.update(this.projection?.nodes ?? []);
-      this.schedulePaint();
+      this.version = -1;
+      this.update();
     }));
     this.stage.addEventListener("click", event => {
       if (event.target !== this.ink || Date.now() < this.ignoreClick) return;
@@ -208,6 +214,8 @@ export class GraphView extends ItemView {
     this.editing = undefined;
     this.connection = undefined;
     this.undoRemove = undefined;
+    this.summaryNotice?.hide();
+    this.summaryNotice = undefined;
     if (this.frame !== undefined) this.stage.doc.defaultView?.cancelAnimationFrame(this.frame);
     this.nodes.clear();
     this.links.clear();
@@ -236,7 +244,8 @@ export class GraphView extends ItemView {
     if (!this.selectedId) this.selectedId = controller.selected.id;
     if (this.version === controller.graphVersion) return;
     this.version = controller.graphVersion;
-    this.projection = conversationGraph(controller.chat, this.showArchive, this.showMemory ? this.plugin.memory?.graphRecords() : []);
+    this.projection = conversationGraph(controller.chat, this.showArchive, this.showMemory ? this.plugin.memory?.graphRecords() : [],
+      this.titleMeasure());
     this.minimap.update(this.projection.nodes);
     this.sectionColors = new Map(controller.chat.branches.map((branch, index) => [branch.id, index]));
     this.index = new GraphViewport(this.projection.nodes);
@@ -338,7 +347,11 @@ export class GraphView extends ItemView {
       const documents = this.plugin.documents;
       if (!documents) return;
       const imported = vaultNote ? await documents.linkVaultNote(path) : await documents.addFromVault(path);
-      if (this.plugin.documents === documents) this.addDocumentCard(imported, position, branch, vaultNote ? true : undefined);
+      if (this.plugin.documents === documents) {
+        const exists = this.plugin.controller?.chat.ui.documents?.some(node => node.path === imported);
+        const document = this.addDocumentCard(imported, position, branch, vaultNote ? true : undefined);
+        if (document && !exists) this.offerDocumentSummary(document, branch);
+      }
     } catch {
       new Notice(t("documentFailed"));
     }
@@ -351,7 +364,8 @@ export class GraphView extends ItemView {
     for (const file of files.slice(0, 20)) {
       try {
         const path = await documents.importFile(file);
-        this.addDocumentCard(path, { x: position.x + offset, y: position.y + offset }, branch);
+        const document = this.addDocumentCard(path, { x: position.x + offset, y: position.y + offset }, branch);
+        if (document && files.length === 1) this.offerDocumentSummary(document, branch);
         offset += 26;
       } catch {
         new Notice(t("documentFailed") + " · " + file.name);
@@ -359,19 +373,72 @@ export class GraphView extends ItemView {
     }
   }
 
-  private addDocumentCard(path: string, position: Point, branch?: Branch, vaultNote?: true) {
+  private titleMeasure() {
+    const canvas = this.ink.getContext("2d");
+    if (!canvas) return;
+    const font = this.stage.win.getComputedStyle(this.stage).getPropertyValue("--font-interface").trim();
+    canvas.font = "700 16px " + (font || "sans-serif");
+    return (text: string) => canvas.measureText(text).width;
+  }
+
+  private addDocumentCard(path: string, position: Point, branch?: Branch, vaultNote?: true, summaryOf?: string) {
     const controller = this.plugin.controller;
     if (!controller || this.listeners?.signal.aborted) return;
     const target = branch && this.nodes.get(branch.id);
-    const x = this.coordinate(target ? target.x - nodeWidth - 42 : position.x - 16);
+    const height = graphTitleHeight(documentTitle(path), this.titleMeasure());
+    const x = this.coordinate(target ? target.x - headerWidth - 42 : position.x - 16);
     let y = this.coordinate(target?.y ?? position.y - 16);
     for (let attempt = 0; this.index && attempt < 100; attempt++) {
-      if (!this.index.query(x - 12, y - 12, x + nodeWidth + 12, y + nodeHeight + 12).length) break;
-      y = this.coordinate(y + nodeHeight + 24);
+      if (!this.index.query(x - 12, y - 12, x + headerWidth + 12, y + height + 12).length) break;
+      y = this.coordinate(y + height + 24);
     }
-    const node = controller.addDocument(path, { x, y }, vaultNote);
+    const node = controller.addDocument(path, { x, y }, vaultNote, summaryOf);
     if (branch) controller.setDocumentLink(branch, node.id, true);
     this.select(node.id);
+    return node;
+  }
+
+  private offerDocumentSummary(document: ContextDocument, branch?: Branch) {
+    this.summaryNotice?.hide();
+    const content = this.stage.doc.createDocumentFragment();
+    const row = content.createDiv("dendrite-summary-offer");
+    row.createSpan({ text: t("fileSummaryOffer") });
+    iconButton(row, "file-text", t("fileSummary"), () => {
+      this.summaryNotice?.hide();
+      this.openDocumentSummary(document, branch);
+    }, { text: true });
+    this.summaryNotice = new Notice(content, 12_000);
+  }
+
+  private openDocumentSummary(document: ContextDocument, branch = this.plugin.controller?.selected) {
+    const controller = this.plugin.controller;
+    const documents = this.plugin.documents;
+    if (!branch || !controller || !documents || document.summaryOf || !controller.chat.ui.documents?.includes(document)) return;
+    if (controller.chat.ui.documents.some(node => node.summaryOf === document.id)) return;
+    this.plugin.showModal(new DocumentSummaryDialog(this.plugin, document, branch, async (text, excerpt, use) => {
+      if (controller !== this.plugin.controller || this.listeners?.signal.aborted || !controller.chat.ui.documents?.includes(document)
+        || controller.chat.ui.documents.length >= maxDocuments || controller.chat.ui.documents.some(node => node.summaryOf === document.id)) {
+        throw new DraftToolError("documentFailed");
+      }
+      if (use && !branch.documents?.includes(document.id) && (branch.documents?.length ?? 0) >= contextLimits.pins) {
+        throw new DraftToolError("documentFailed");
+      }
+      if (!text || Buffer.byteLength(text) > 8_192) throw new DraftToolError("draftFailed");
+      const original = document.path;
+      const link = ["[", "]", "#", "^", "|"].some(char => original.includes(char))
+        ? "[" + t("fileSummarySource") + "](<" + posix.relative(documents.folder, original).split("/").map(encodeURIComponent).join("/") + ">)"
+        : "[[" + original + "|" + t("fileSummarySource") + "]]";
+      const body = link + "\n\n" + (excerpt ? "> " + t("fileSummaryExcerpt") + "\n\n" : "") + safeMarkdown(text) + "\n";
+      const filename = t("fileSummaryEdge") + " — " + documentTitle(original).replace(/\.[^.]+$/u, "") + ".md";
+      const path = await documents.import(filename, Buffer.from(body));
+      if (controller !== this.plugin.controller || this.listeners?.signal.aborted) return;
+      const size = this.nodes.get(document.id)?.height ?? 100;
+      const summary = this.addDocumentCard(path, { x: document.x + 16, y: document.y + size + 40 }, undefined, undefined, document.id);
+      if (!summary) throw new DraftToolError("documentFailed");
+      if (use) controller.useDocumentSummary(branch, document, summary);
+      if (!await controller.flush()) throw new ProviderError("storageWrite");
+      new Notice(t("fileSummarySaved"));
+    }));
   }
 
   private openDocument(path: string, memory = false) {
@@ -386,8 +453,9 @@ export class GraphView extends ItemView {
 
   private makeCard(node: ConversationNode) {
     const { branch, id, message, document, memory } = node;
-    const title = node.draft ? t("nextTurn") : document ? memory?.title ?? document.path.split("/").at(-1)! : message ? t(message.role === "user" ? "you" : "assistant") : branch.title;
-    const body = document?.path ?? (message ? message.content.slice(0, 900) : node.group);
+    const title = node.draft ? t("nextTurn") : document ? memory?.title ?? documentTitle(document.path) : message ? t(message.role === "user" ? "you" : "assistant") : branch.title;
+    const body = message ? message.content.slice(0, 900) : node.group;
+    const headingText = document ? title : markdownLabel(title);
     const card = this.scene.createDiv("dendrite-graph-card");
     card.dataset.graphBranch = id;
     const palette = branch && branchPalette[(this.sectionColors.get(branch.id) ?? 0) % branchPalette.length];
@@ -401,7 +469,7 @@ export class GraphView extends ItemView {
     });
     button.className = "dendrite-graph-node is-" + (node.draft ? "draft" : document ? "document" : message?.role ?? "chat");
     const head = button.createDiv("dendrite-graph-card-heading");
-    const heading = head.createEl("strong", { text: message ? "" : markdownLabel(title) });
+    const heading = head.createEl("strong", { text: message ? "" : headingText });
     if (message) {
       setIcon(heading.createSpan({ cls: "dendrite-icon", attr: { "aria-hidden": "true" } }),
         message.role === "user" ? "user-round" : "sparkles");
@@ -425,7 +493,8 @@ export class GraphView extends ItemView {
       void MarkdownRenderer.render(this.app, safeMarkdown(markdown.text), target, "", renderer).catch(() => target.setText(markdownLabel(markdown.text)));
     }
     if (message?.role === "assistant" && message.status === "streaming") runningBadge(button, message);
-    labelAction(button, body ? markdownLabel(title) + " · " + markdownLabel(body).slice(0, 140) : markdownLabel(title));
+    const tooltip = document?.path ?? (body && markdownLabel(body).slice(0, 140));
+    labelAction(button, tooltip && tooltip !== headingText ? headingText + " · " + tooltip : headingText);
     card.addEventListener("dblclick", event => {
       if (!(event.target as HTMLElement).closest(".dendrite-graph-card-tools,.dendrite-graph-port,.dendrite-node-rename")) this.openComposer(id);
     });
@@ -692,6 +761,8 @@ export class GraphView extends ItemView {
         { icon: "file-text", label: t("documentOpen"), run: () => this.openDocument(document.path) },
         { icon: "link", label: t("documentAttach") + " · " + selected.title, disabled: !!selected.documents?.includes(document.id),
           run: () => { this.startLink(node); this.completeLink(this.nodes.get(selected.id)); } },
+        ...(!document.summaryOf && !controller.chat.ui.documents?.some(item => item.summaryOf === document.id) ? [{ icon: "file-text",
+          label: t("fileSummary"), description: t("fileSummaryOffer"), run: () => this.openDocumentSummary(document, selected) }] : []),
         { icon: "x", label: t("documentRemove"), description: t("documentRemoveHint"), run: () => controller.removeDocument(document) },
       ];
     }
@@ -881,7 +952,7 @@ export class GraphView extends ItemView {
     const palette = branchPalette.map(([variable, fallback]) => themed(variable, fallback));
     const tonedMemory = themed("--color-purple", "#8658c8");
     const colors = { branch: palette[1], revision: palette[0], merge: palette[3], message: muted,
-      reply: muted, document: themed("--color-yellow", "#a97825"),
+      reply: muted, document: themed("--color-yellow", "#a97825"), "document-summary": muted,
       "memory-origin": tonedMemory, "memory-link": tonedMemory, "memory-context": themed("--color-pink", "#bd619e") };
     const point = (node: ConversationNode, dx = 0, dy = 0) => ({
       x: x + (node.x + node.width * (1 + dx) / 2) * scale,
@@ -917,7 +988,7 @@ export class GraphView extends ItemView {
         const { normal } = curve;
         context.strokeStyle = edge.detached ? muted : colors[edge.kind];
         context.globalAlpha = edge.detached ? 0.34 : 0.82;
-        context.setLineDash(edge.detached ? [2, 5] : (edge.kind === "merge" && !edge.path) || edge.kind === "document" || edge.kind === "memory-context" ? [6, 4] : edge.kind === "memory-link" ? [2, 3] : []);
+        context.setLineDash(edge.detached ? [2, 5] : (edge.kind === "merge" && !edge.path) || edge.kind === "document" || edge.kind === "memory-context" ? [6, 4] : (edge.kind === "memory-link" || edge.kind === "document-summary") ? [2, 3] : []);
         context.beginPath();
         context.moveTo(first.x, first.y);
         context.bezierCurveTo(a.x, a.y, b.x, b.y, last.x, last.y);
