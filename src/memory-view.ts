@@ -176,7 +176,7 @@ export class MemoryView extends ItemView {
   getDisplayText() { return t("memory"); }
   getIcon() { return "brain"; }
 
-  private get agentPath() { return this.plugin.folder.trim() + "/Agent/" + agentMemoryFile; }
+  private get agentPath() { return this.plugin.workspaceFolder + "/Agent/" + agentMemoryFile; }
 
   async onOpen() {
     this.contentEl.empty();

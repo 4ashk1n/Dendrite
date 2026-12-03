@@ -50,7 +50,7 @@ export type Branch = {
 };
 export type Scroll = { messageId?: string; offset: number; top: number };
 export type Point = { x: number; y: number };
-export type ContextDocument = Point & { id: string; path: string };
+export type ContextDocument = Point & { id: string; path: string; vaultNote?: true };
 export type NodeLayout = Point & { group?: string };
 export type Camera = Point & { scale: number };
 export type Chat = {
@@ -290,9 +290,10 @@ export function parseChat(raw: string): Chat {
   if (documents !== undefined) {
     if (!Array.isArray(documents) || documents.length > maxDocuments) throw new Error("Invalid document nodes");
     for (const entry of documents) {
-      const { id, path, x, y } = record(entry);
+      const { id, path, x, y, vaultNote } = record(entry);
       if (!isId(id) || !addId(id) || typeof path !== "string" || !contextDocumentPath(path)
-        || documentPaths.has(path) || !coordinate(x) || !coordinate(y)) throw new Error("Invalid document node");
+        || documentPaths.has(path) || !coordinate(x) || !coordinate(y)
+        || (vaultNote !== undefined && (vaultNote !== true || !/\.md$/iu.test(path)))) throw new Error("Invalid document node");
       documentIds.add(id);
       documentPaths.add(path);
     }

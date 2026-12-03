@@ -114,19 +114,21 @@ export class ChatDocuments {
     this.button.disabled = disabled;
     const links = new Set(this.branch.documents);
     const documents = (this.controller.chat.ui.documents ?? []).filter(item => links.has(item.id));
-    const key = JSON.stringify([disabled, documents.map(({ id, path }) => [id, path])]);
+    const pins = (this.branch.context?.pins ?? []).filter(pin => pin.memoryId);
+    const key = JSON.stringify([disabled, documents.map(({ id, path }) => [id, path]), pins]);
     if (key === this.rendered) return;
     this.rendered = key;
     this.chips.empty();
-    this.sources.hidden = !documents.length;
-    if (!documents.length) this.sources.open = false;
-    this.summary.setText(t("documentBranchSources") + " · " + documents.length);
-    for (const { id, path } of documents) {
+    const sources = [...documents.map(({ id, path }) => ({ path, detach: () => this.controller.setDocumentLink(this.branch, id, false) })),
+      ...pins.flatMap(({ memoryId, path }) => memoryId ? [{ path, detach: () => this.controller.setMemoryPin(this.branch, { id: memoryId, path }, false) }] : [])];
+    this.sources.hidden = !sources.length;
+    if (!sources.length) this.sources.open = false;
+    this.summary.setText(t("documentBranchSources") + " · " + sources.length);
+    for (const { path, detach } of sources) {
       const name = path.split("/").at(-1) ?? path;
       const chip = this.chips.createDiv({ cls: "dendrite-chat-document", attr: { title: path } });
       chip.createSpan({ text: name, cls: "dendrite-chat-document-name" });
-      iconButton(chip, "x", t("documentDetach") + " · " + name, () =>
-        this.controller.setDocumentLink(this.branch, id, false)).disabled = disabled;
+      iconButton(chip, "x", t("documentDetach") + " · " + name, detach).disabled = disabled;
     }
   }
 }

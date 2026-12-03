@@ -159,7 +159,7 @@ export function readMemoryHeader(value: unknown): MemoryEntry | undefined {
   };
 }
 
-export function memoryHeader(entry: MemoryEntry): Record<string, unknown> {
+export function memoryHeader(entry: MemoryEntry, spaceId?: string): Record<string, unknown> {
   return {
     dendrite_memory: 1, dendrite_id: entry.id, dendrite_kind: entry.kind,
     dendrite_title: entry.title, aliases: entry.aliases,
@@ -168,7 +168,7 @@ export function memoryHeader(entry: MemoryEntry): Record<string, unknown> {
     dendrite_status: entry.status, dendrite_links: entry.links, dendrite_related: entry.related,
     dendrite_folders: entry.folders, dendrite_sources: entry.sources,
     dendrite_source_links: entry.sources.map(ref => "obsidian://dendrite?branch=" + ref.branchId
-      + (ref.messageId ? "&message=" + ref.messageId : "")),
+      + (ref.messageId ? "&message=" + ref.messageId : "") + (spaceId ? "&space=" + spaceId : "")),
     dendrite_imported: entry.importedFrom ?? null, dendrite_undo: entry.undo ?? null,
   };
 }

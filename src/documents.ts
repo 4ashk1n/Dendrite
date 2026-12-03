@@ -23,6 +23,18 @@ export class ContextDocuments {
   ensure() { return this.store.documentDirectory(); }
   accepts(path: string) { return contextDocumentPath(path) && inside(path, this.folder); }
 
+  acceptsDocument(document: ContextDocument) {
+    return this.accepts(document.path) || document.vaultNote === true && this.isVaultNote(document.path);
+  }
+
+  isVaultNote(path: string) { return contextDocumentPath(path) && /\.md$/iu.test(path); }
+
+  async linkVaultNote(path: string) {
+    if (!this.isVaultNote(path)) throw new Error("Expected a Markdown note");
+    await this.checkedPath(path);
+    return path;
+  }
+
   async addFromVault(path: string) {
     if (!contextDocumentPath(path)) throw new Error("Unsupported context file");
     if (this.accepts(path)) {
@@ -70,7 +82,7 @@ export class ContextDocuments {
     for (const document of documents) {
       const source: ContextSource = { id: documentSourceId(document.id), kind: "document", label: document.path };
       list.push(source);
-      if (!reads || excluded.has(source.id) || !this.accepts(document.path)) continue;
+      if (!reads || excluded.has(source.id) || !this.acceptsDocument(document)) continue;
       try {
         const path = document.path;
         if (binaryExtensions.test(path)) {

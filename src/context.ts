@@ -18,7 +18,7 @@ export type ContextPart = {
   tokens: number; required: boolean; reason: Reason; excerpted?: boolean;
 };
 export type PreparedContext = {
-  prompt: string; settings: ContextSettings; parts: ContextPart[];
+  prompt: string; settings: ContextSettings; parts: ContextPart[]; allowance: number;
   instructions: string; messages: Message[]; tokens: number; overflow: boolean;
 };
 
@@ -51,12 +51,13 @@ function part(id: string, kind: Kind, messages: Message[], required = false, lab
     tokens: messages.reduce((sum, message) => sum + estimate(message.content), 0), reason: "mode" };
 }
 
-function fitDocument(source: ContextSource, limit: number): ContextPart {
-  const make = (text: string) => part(source.id, "document", [reference("document", source.label, text)], false, source.label);
+function fitPassage(source: ContextSource, limit: number): ContextPart {
+  const make = (text: string) => part(source.id, source.kind, [reference(source.kind, source.label, text)], false, source.label);
   const full = make(source.text!);
   if (full.tokens <= limit) return source.excerpted ? { ...full, excerpted: true } : full;
   const characters = Array.from(source.text!);
-  const suffix = "\n\n[Document excerpt limited by the context budget]";
+  const suffix = source.kind === "document" ? "\n\n[Document excerpt limited by the context budget]"
+    : "\n\n[Note excerpt limited by the context budget]";
   let low = 1, high = characters.length - 1, best: ContextPart | undefined;
   while (low <= high) {
     const count = Math.floor((low + high) / 2);
@@ -85,7 +86,7 @@ export function buildContext(input: {
   const quote = settings.mode !== "minimal" && input.quote?.quote
     ? part("quote", "quote", [reference("quote", input.quote.messageId, input.quote.quote)], true) : undefined;
   const excluded = new Set(settings.excluded);
-  const allowance = settings.budget - settings.reserve;
+  const allowance = settings.mode === "linked" ? Math.min(4096, settings.budget - settings.reserve) : settings.budget - settings.reserve;
   let tokens = instruction.tokens + question.tokens + (quote?.tokens ?? 0);
   const overflow = tokens > allowance;
   for (const item of [instruction, question, quote]) if (item) item.reason = "included";
@@ -104,9 +105,11 @@ export function buildContext(input: {
     return true;
   }
 
-  const pathEnabled = settings.mode === "smart" || settings.mode === "full";
+  const linked = settings.mode === "linked";
+  const pathEnabled = settings.mode === "smart" || settings.mode === "full" || linked;
   const explicitEnabled = pathEnabled || settings.mode === "manual";
-  const path = history.map(item => part(item.id, item.kind, item.messages.map(({ role, content }) => ({ role, content })), false, item.branchId));
+  const eligibleHistory = linked ? history.filter(item => item.kind === "history").slice(-3) : history;
+  const path = eligibleHistory.map(item => part(item.id, item.kind, item.messages.map(({ role, content }) => ({ role, content })), false, item.branchId));
   const sources = [...input.sources ?? []].sort((a, b) => priorities[a.kind] - priorities[b.kind]);
   const pins: ContextPart[] = [];
   const memory: ContextPart[] = [];
@@ -114,16 +117,17 @@ export function buildContext(input: {
   const room = Math.max(0, allowance - tokens);
   const historyTokens = pathEnabled ? path.filter(item => !excluded.has(item.id)).reduce((sum, item) => sum + item.tokens, 0) : 0;
   let documentRoom = room - Math.min(historyTokens, Math.floor(room * 0.35));
-  const remainingDocuments = new Set(sources.filter(source =>
-    explicitEnabled && source.kind === "document" && source.text && !excluded.has(source.id)).map(source => source.id));
+  const passage = (source: ContextSource) => source.kind === "document" || linked && source.kind === "pin";
+  const remainingPassages = new Set(sources.filter(source =>
+    explicitEnabled && passage(source) && source.text && !excluded.has(source.id)).map(source => source.id));
   for (const source of sources) {
-    const hasDocumentSlot = remainingDocuments.has(source.id) && source.kind === "document" && !!source.text;
-    const optional = hasDocumentSlot
-      ? fitDocument(source, Math.floor(Math.min(documentRoom, Math.max(0, allowance - tokens)) / remainingDocuments.size))
+    const hasPassageSlot = remainingPassages.has(source.id) && !!source.text;
+    const optional = hasPassageSlot
+      ? fitPassage(source, Math.floor(Math.min(documentRoom, Math.max(0, allowance - tokens)) / remainingPassages.size))
       : part(source.id, source.kind, source.text ? [reference(source.kind, source.label, source.text)] : [], false, source.label);
-    if (hasDocumentSlot) remainingDocuments.delete(source.id);
+    if (hasPassageSlot) remainingPassages.delete(source.id);
     const explicit = source.kind === "pin" || source.kind === "document";
-    const eligible = explicit ? explicitEnabled : settings.mode === "smart";
+    const eligible = explicit ? explicitEnabled : settings.mode === "smart" || linked && source.kind === "global";
     (explicit ? pins : memory).push(optional);
     if (!eligible) continue;
     if (excluded.has(source.id)) optional.reason = "disabled";
@@ -131,7 +135,7 @@ export function buildContext(input: {
     else if (!source.text) optional.reason = "unavailable";
     else {
       seen.add(source.id);
-      if (explicit && optional.reason !== "budget" && include(optional) && source.kind === "document") {
+      if (explicit && optional.reason !== "budget" && include(optional) && passage(source)) {
         documentRoom -= optional.tokens;
       }
     }
@@ -151,17 +155,17 @@ export function buildContext(input: {
         item.reason = "covered";
         continue;
       }
-      const hasQuote = quote?.reason === "included" && history[index].messages.some(message => message.id === input.quote?.messageId
+      const hasQuote = quote?.reason === "included" && eligibleHistory[index].messages.some(message => message.id === input.quote?.messageId
         && message.content.slice(input.quote.start, input.quote.end) === input.quote.quote);
       if (include(item, hasQuote ? quote.tokens : 0) && hasQuote) quote.reason = "duplicate";
     }
   }
-  if (settings.mode === "smart") {
-    for (const item of memory) if (item.reason === "mode") include(item);
+  for (const item of memory) {
+    if (item.reason === "mode" && (settings.mode === "smart" || linked && item.kind === "global")) include(item);
   }
 
   const parts = [instruction, ...(quote ? [quote] : []), ...pins, ...(summaryPart ? [summaryPart] : []),
     ...path, ...memory, question];
   const messages = parts.flatMap(item => item.reason === "included" ? item.messages : []);
-  return { prompt, settings, parts, instructions: contextInstructions, messages, tokens, overflow };
+  return { prompt, settings, parts, allowance, instructions: contextInstructions, messages, tokens, overflow };
 }

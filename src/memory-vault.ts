@@ -21,9 +21,17 @@ export class MemoryVault {
   private readonly recent = new Map<string, MemoryEntry>();
   private writes: Promise<unknown> = Promise.resolve();
 
-  constructor(private readonly app: App, private readonly base: string, folder: string) {
-    this.folder = folder + "/Memory";
-    this.agentFolder = folder + "/Agent";
+  private readonly sharedFolder: string;
+  private readonly spacesFolder: string;
+  private readonly sharedAgentFolder: string;
+
+  constructor(private readonly app: App, private readonly base: string, private readonly activeFolder: string,
+    private readonly rootFolder = activeFolder, private readonly spaceId?: string) {
+    this.folder = activeFolder + "/Memory";
+    this.sharedFolder = rootFolder + "/Memory";
+    this.spacesFolder = rootFolder + "/Spaces";
+    this.sharedAgentFolder = rootFolder + "/Agent";
+    this.agentFolder = activeFolder + "/Agent";
   }
 
   subscribe(listener: () => void) {
@@ -36,7 +44,7 @@ export class MemoryVault {
   whenIdle() { return this.writes; }
 
   indexChanged(path: string) {
-    if (!inside(path, this.folder)) return;
+    if (!this.isMemory(path)) return;
     this.recent.delete(path);
     this.notify();
   }
@@ -46,23 +54,65 @@ export class MemoryVault {
       const moved = movedPath(path, oldPath, newPath);
       if (path === moved) continue;
       this.recent.delete(path);
-      if (inside(moved, this.folder)) this.recent.set(moved, entry);
+      if (this.isMemory(moved)) this.recent.set(moved, entry);
     }
-    if (inside(oldPath, this.folder) || inside(newPath, this.folder)) this.notify();
+    if (this.isMemory(oldPath) || this.isMemory(newPath)) this.notify();
+  }
+
+  private isMemory(path: string) {
+    return inside(path, this.folder) || inside(path, this.sharedFolder);
   }
 
   records(): MemoryRecord[] {
-    const folder = this.app.vault.getFolderByPath(this.folder);
+    const own = this.app.vault.getFolderByPath(this.folder)?.children ?? [];
+    const shared = this.sharedFolder === this.folder ? [] : this.app.vault.getFolderByPath(this.sharedFolder)?.children ?? [];
     const results: MemoryRecord[] = [];
     const counts = new Map<string, number>();
-    for (const file of folder?.children ?? []) {
+    for (const file of [...own, ...shared]) {
       if (!(file instanceof TFile) || file.extension !== "md") continue;
       const info = this.recent.get(file.path) ?? readMemoryHeader(this.app.metadataCache.getFileCache(file)?.frontmatter);
-      if (!info) continue;
+      if (!info || inside(file.path, this.sharedFolder) && this.sharedFolder !== this.folder && info.kind !== "global") continue;
       counts.set(info.id, (counts.get(info.id) ?? 0) + 1);
       results.push({ ...info, path: file.path });
     }
     return results.filter(item => counts.get(item.id) === 1).sort((a, b) => a.title.localeCompare(b.title));
+  }
+
+  graphRecords(): MemoryRecord[] {
+    const records = this.records();
+    const byPath = new Map(records.map(entry => [entry.path, entry.id]));
+    return records.map(entry => {
+      const file = this.app.vault.getFileByPath(entry.path);
+      const metadata = file && this.app.metadataCache.getFileCache(file);
+      const links = new Set(entry.links);
+      for (const link of [...metadata?.links ?? [], ...metadata?.frontmatterLinks ?? []]) {
+        const path = this.app.metadataCache.getFirstLinkpathDest(link.link.split("#")[0], entry.path)?.path;
+        const id = path && byPath.get(path);
+        if (id && id !== entry.id) links.add(id);
+      }
+      return { ...entry, links: [...links] };
+    });
+  }
+
+  linkNotes(sourceId: string, targetId: string) {
+    return this.serial(async () => {
+      if (sourceId === targetId || !this.byId(targetId)) return;
+      const edit = await this.edit(sourceId);
+      if (edit.draft.links.includes(targetId)) return;
+      await this.persist({ ...edit, draft: { ...edit.draft, links: [...edit.draft.links, targetId] } });
+    });
+  }
+
+  syncProjectLinks() {
+    return this.serial(async () => {
+      const entries = this.records();
+      const byId = new Map(entries.map(entry => [entry.id, entry]));
+      for (const note of entries) {
+        const project = note.projectId && byId.get(note.projectId);
+        if (!project || note.related.includes(this.wikiLink(project))) continue;
+        await this.persist(await this.edit(note.id));
+      }
+    });
   }
 
   byId(id: string) { return this.records().find(entry => entry.id === id); }
@@ -180,10 +230,12 @@ export class MemoryVault {
       else schedule("pin", externalNoteId(pin.path), pin.path,
         isApproved(pin.path, folders) ? () => this.importNote(pin.path) : undefined);
     }
+    if (settings.mode === "smart" || settings.mode === "linked") {
+      for (const entry of entries.filter(item => item.kind === "global").slice(0, 8)) managed("global", entry);
+    }
     if (settings.mode === "smart") {
       const query = new Set(terms(prompt).filter(word => word.length > 2));
       for (const entry of entries.filter(item => item.kind === "project" && item.id === projectId)) managed("project", entry);
-      for (const entry of entries.filter(item => item.kind === "global").slice(0, 8)) managed("global", entry);
       const tags = (projectId ? byId.get(projectId)?.tags : undefined) ?? [];
       for (const entry of entries.filter(item => item.kind === "entry" && item.projectId === projectId
         && [item.title, ...allowedMemoryTags(item.tags, tags)].flatMap(terms).some(word => query.has(word))).slice(0, 5)) {
@@ -208,7 +260,12 @@ export class MemoryVault {
       const path = todo.pop()!;
       if (visited.has(path)) continue;
       visited.add(path);
-      if (path === this.agentFolder || inside(path, this.agentFolder)) continue;
+      if (path === this.agentFolder || inside(path, this.agentFolder)
+        || path === this.sharedAgentFolder || inside(path, this.sharedAgentFolder)) continue;
+      if (path === this.spacesFolder || inside(path, this.spacesFolder) &&
+        path !== this.activeFolder && !inside(path, this.activeFolder)) continue;
+      if (this.activeFolder !== this.rootFolder && [this.sharedFolder, this.rootFolder + "/Sources"].some(folder =>
+        path === folder || inside(path, folder))) continue;
       const folder = this.app.vault.getFolderByPath(path);
       for (const item of folder?.children ?? []) {
         if (item.path === this.agentFolder) continue;
@@ -227,6 +284,10 @@ export class MemoryVault {
     return files;
   }
 
+  private wikiLink(entry: MemoryRecord) {
+    return "[[" + entry.path.replace(/\.md$/u, "") + "]]";
+  }
+
   private async persist(edit: MemoryEdit): Promise<MemoryRecord> {
     const { draft, raw } = edit;
     const title = draft.title.trim().replace(/\s+/gu, " ").slice(0, 120);
@@ -242,17 +303,18 @@ export class MemoryVault {
       throw new Error("Duplicate concept");
     }
     const folders = approvedFolders(draft.folders);
-    const related = draft.links.flatMap(id => {
+    const related = [...new Set([...draft.links, ...(draft.projectId ? [draft.projectId] : [])])].flatMap(id => {
       const entry = records.find(item => item.id === id);
-      return entry && entry.id !== draft.id ? ["[[" + entry.path.replace(/\.md$/u, "") + "]]"] : [];
+      return entry && entry.id !== draft.id ? [this.wikiLink(entry)] : [];
     });
     const project = draft.kind === "entry" && records.find(entry => entry.kind === "project" && entry.id === draft.projectId);
     if (draft.kind === "entry" && !project) throw new Error("Project unavailable");
     const tags = project ? allowedMemoryTags(draft.tags, project.tags ?? []) : memoryTags(draft.tags);
-    const header = memoryHeader({ ...draft, title, aliases, folders, related, tags });
+    const header = memoryHeader({ ...draft, title, aliases, folders, related, tags }, this.spaceId ?? "main");
     const old = raw === undefined ? undefined : this.byId(draft.id);
     if (raw !== undefined && !old) throw new Error("Memory record unavailable");
-    const path = old?.path ?? this.folder + "/" + draft.kind + "-" + draft.id + ".md";
+    const destination = draft.kind === "global" ? this.sharedFolder : this.folder;
+    const path = old?.path ?? destination + "/" + draft.kind + "-" + draft.id + ".md";
     const payload = "---\n" + stringifyYaml({ ...oldHeader, ...header }).trimEnd() + "\n---\n" + draft.body;
     if (Buffer.byteLength(payload) > contextLimits.noteBytes) throw new Error("Memory note too large");
     if (old) {
@@ -262,7 +324,7 @@ export class MemoryVault {
         return payload;
       });
     } else {
-      await this.makeFolder();
+      await this.makeFolder(destination);
       await this.app.vault.create(path, payload);
     }
     const parsed = readMemoryHeader(header)!;
@@ -277,9 +339,9 @@ export class MemoryVault {
     return next;
   }
 
-  private async makeFolder() {
+  private async makeFolder(folder: string) {
     let path = "";
-    for (const part of this.folder.split("/")) {
+    for (const part of folder.split("/")) {
       path = path ? path + "/" + part : part;
       try {
         await this.checkPath(path, true);

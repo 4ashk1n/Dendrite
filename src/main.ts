@@ -5,12 +5,14 @@ import type { App, Vault, WorkspaceLeaf } from "obsidian";
 import { CodexProvider, ExternalProvider, codexMemoryContext, externalConnection } from "./additional-providers.ts";
 import type { ExternalConnection } from "./additional-providers.ts";
 import { ContextDocuments } from "./documents.ts";
+import { TextDialog } from "./branch-dialogs.ts";
 import { ChatController, defaultGenerationMinutes, validGenerationMinutes } from "./controller.ts";
 import { anchoredMessage, isId, makeAnchor, record } from "./domain.ts";
 import type { Anchor, Branch, Turn } from "./domain.ts";
 import { t } from "./i18n.ts";
 import { ChatGptProvider, usageSettings } from "./chatgpt.ts";
 import { ChatGptAuth } from "./oauth.ts";
+import { localSessionStore } from "./session-store.ts";
 import { codexCanWrite, isEffort, MockProvider, ProviderError } from "./provider.ts";
 import type { CodexPermission, Effort, Model, Provider } from "./provider.ts";
 import { ChatStore, folderParts } from "./storage.ts";
@@ -39,9 +41,18 @@ export type ContextPreview = { branchId: string; revision: string; provider: Pro
 // Obsidian evaluates a fresh plugin module after re-enabling it in the same vault.
 const shutdown = Symbol.for("dendrite.vaultShutdown");
 type ReloadingVault = Vault & { [shutdown]?: Promise<void> };
+type DendriteSpace = { id: string; name: string };
 
 export default class Dendrite extends Plugin {
   folder = "Dendrite";
+  private rootFolder = "Dendrite";
+  spaces: DendriteSpace[] = [];
+  activeSpace?: string;
+  private switchingSpace = false;
+
+  get workspaceFolder() {
+    return this.activeSpace ? this.rootFolder + "/Spaces/" + this.activeSpace : this.rootFolder;
+  }
   concurrency = 2;
   generationMinutes = defaultGenerationMinutes;
   controller?: ChatController;
@@ -81,20 +92,31 @@ export default class Dendrite extends Plugin {
   private usage?: { dock: HTMLElement; bar: HTMLElement; component: UsageBar };
 
   get provider(): Provider { return this.using ?? (this.liveSelected ? this.live : this.mock); }
-  get canSend() { return !this.unloaded && !this.connection && !this.auxiliary
+  get canSend() { return !this.unloaded && !this.switchingSpace && !this.connection && !this.auxiliary
     && (this.provider.id === "mock" || this.models.length > 0); }
-  get providerBusy() { return !!this.controller?.busy || !!this.auxiliary || this.preparing.size > 0; }
+  get providerBusy() { return this.switchingSpace || !!this.controller?.busy || !!this.auxiliary || this.preparing.size > 0; }
   canSendBranch(branch: Branch) {
-    const local = !this.unloaded && !!this.memory && !!projectMemoryCommand(branch.draft);
+    const local = !this.unloaded && !this.switchingSpace && !!this.memory && !!projectMemoryCommand(branch.draft);
     return (local || this.canSend) && !this.preparing.has(branch.id) && !!this.controller?.canStart(branch);
   }
 
   async onload() {
     await (this.app.vault as ReloadingVault)[shutdown];
     if (this.unloaded) return;
-    const { folder, concurrency, codexPath, endpoint, externalModel, generationMinutes } = record(await this.loadData());
+    const { folder, concurrency, codexPath, endpoint, externalModel, generationMinutes, spaces } = record(await this.loadData());
     if (this.unloaded) return;
     if (typeof folder === "string") this.folder = folder;
+    this.rootFolder = this.folder.trim();
+    if (Array.isArray(spaces)) {
+      const seen = new Set<string>();
+      this.spaces = spaces.map(record).flatMap(({ id, name }) => {
+        if (!isId(id) || seen.has(id) || typeof name !== "string" || !name.trim()) return [];
+        seen.add(id);
+        return [{ id, name: name.trim().slice(0, 80) }];
+      });
+    }
+    const active = this.app.loadLocalStorage("dendrite-space");
+    this.activeSpace = this.spaces.find(space => space.id === active)?.id;
     if (typeof concurrency === "number" && Number.isInteger(concurrency) && concurrency >= 1 && concurrency <= 8) {
       this.concurrency = concurrency;
     }
@@ -107,7 +129,7 @@ export default class Dendrite extends Plugin {
     this.auth = new ChatGptAuth({
       get: key => this.app.loadLocalStorage("dendrite-" + key),
       set: (key, value) => this.app.saveLocalStorage("dendrite-" + key, value),
-    }, url => shell.openExternal(url));
+    }, url => shell.openExternal(url), undefined, localSessionStore(), () => new Notice(t("chatSessionStorageFailed")));
     this.registerView(viewType, leaf => new ChatView(leaf, this));
     this.registerView(graphViewType, leaf => new GraphView(leaf, this));
     this.registerView(memoryViewType, leaf => new MemoryView(leaf, this));
@@ -117,7 +139,9 @@ export default class Dendrite extends Plugin {
     this.addRibbonIcon("git-fork", t("name"), () => { void this.openGraph(); });
     this.addCommand({ id: "open-graph", name: t("graph"), callback: () => { void this.openGraph(); } });
     this.addCommand({ id: "open-memory", name: t("memory"), callback: () => { void this.openMemory(); } });
-    this.registerObsidianProtocolHandler("dendrite", params => {
+    this.registerObsidianProtocolHandler("dendrite", async params => {
+      const space = params.space === "main" ? undefined : params.space;
+      if (params.space && space !== this.activeSpace && !await this.switchSpace(space, "chat")) return;
       const branch = isId(params.branch) ? this.controller?.branch(params.branch) : undefined;
       if (!branch) return;
       const source = isId(params.message) ? anchoredMessage(branch, params.message) : undefined;
@@ -125,31 +149,100 @@ export default class Dendrite extends Plugin {
       void this.openChat(branch, anchor);
     });
     this.addSettingTab(new HistorySettings(this.app, this));
+    this.registerEvent(this.app.metadataCache.on("changed", file => this.memory?.indexChanged(file.path)));
+    this.registerEvent(this.app.metadataCache.on("resolved", () => this.memory?.notify()));
+    this.registerEvent(this.app.vault.on("delete", file => this.memory?.indexChanged(file.path)));
+    this.registerEvent(this.app.vault.on("rename", (file, oldPath) => {
+      this.memory?.handleRename(oldPath, file.path);
+      this.controller?.noteRenamed(oldPath, file.path);
+      if (this.documents) this.controller?.documentRenamed(oldPath, file.path, this.documents.folder);
+    }));
     try {
-      const adapter = this.app.vault.adapter;
-      if (!(adapter instanceof FileSystemAdapter)) throw new Error("Desktop vault required");
-      const store = new ChatStore(adapter.getBasePath(), this.folder);
-      const chat = await store.load();
+      const space = await this.loadSpace(this.activeSpace);
       if (this.unloaded) return;
-      this.store = store;
-      this.controller = new ChatController(chat, store, this.generationMinutes * 60_000, this.concurrency);
-      const documents = this.documents = new ContextDocuments(adapter.getBasePath(), this.folder.trim(), store);
-      void documents.ensure().catch(() => new Notice(t("documentFolderFailed")));
-      const memory = this.memory = new MemoryVault(this.app, adapter.getBasePath(), this.folder.trim());
-      this.registerEvent(this.app.metadataCache.on("changed", file => memory.indexChanged(file.path)));
-      this.registerEvent(this.app.metadataCache.on("resolved", () => memory.notify()));
-      this.registerEvent(this.app.vault.on("delete", file => memory.indexChanged(file.path)));
-      this.registerEvent(this.app.vault.on("rename", (file, oldPath) => {
-        memory.handleRename(oldPath, file.path);
-        this.controller?.noteRenamed(oldPath, file.path);
-        this.controller?.documentRenamed(oldPath, file.path, documents.folder);
-      }));
-      this.unsubscribeChat = this.controller.subscribe(() => this.notify());
+      this.activateSpace(space);
     } catch {
       this.storageFailed = true;
     }
     this.notify();
-    if (this.controller && this.app.loadLocalStorage("dendrite-provider") !== "mock") void this.connectCodex(false);
+    if (!this.controller) return;
+    const preferred = this.app.loadLocalStorage("dendrite-provider");
+    if (preferred === "chatgpt") {
+      this.using = this.live;
+      this.liveSelected = true;
+      void this.connect(false, true);
+    }
+    else if (preferred !== "mock") void this.connectCodex(false);
+  }
+
+  private async loadSpace(id?: string) {
+    const adapter = this.app.vault.adapter;
+    if (!(adapter instanceof FileSystemAdapter)) throw new Error("Desktop vault required");
+    const base = adapter.getBasePath();
+    const folder = id ? this.rootFolder + "/Spaces/" + id : this.rootFolder;
+    const store = new ChatStore(base, folder);
+    const chat = await store.load();
+    return { store, chat, documents: new ContextDocuments(base, folder, store),
+      memory: new MemoryVault(this.app, base, folder, this.rootFolder, id) };
+  }
+
+  private activateSpace(space: Awaited<ReturnType<Dendrite["loadSpace"]>>) {
+    this.store = space.store;
+    this.memory = space.memory;
+    this.documents = space.documents;
+    void this.documents.ensure().catch(() => { if (!this.unloaded) new Notice(t("documentFolderFailed")); });
+    this.controller = new ChatController(space.chat, space.store, this.generationMinutes * 60_000, this.concurrency);
+    this.unsubscribeChat = this.controller.subscribe(() => this.notify());
+    this.storageFailed = false;
+  }
+
+  createSpace(view: "chat" | "graph" | "memory") {
+    this.showModal(new TextDialog(this.app, t("newDendriteSpace"), "", name => {
+      void this.switchSpace(undefined, view, name);
+    }));
+  }
+
+  async switchSpace(id: string | undefined, view: "chat" | "graph" | "memory", name?: string) {
+    if (!name && id === this.activeSpace) return true;
+    if (this.switchingSpace || this.providerBusy || this.connection) {
+      new Notice(t("dendriteSpaceBusy"));
+      return false;
+    }
+    if (id && !this.spaces.some(space => space.id === id)) return false;
+    this.switchingSpace = true;
+    this.notify();
+    try {
+      const created = name?.trim() ? { id: randomUUID(), name: name.trim().slice(0, 80) } : undefined;
+      const selected = created?.id ?? id;
+      const space = await this.loadSpace(selected);
+      const old = this.controller;
+      await this.memory?.whenIdle();
+      if (old && !await old.flush()) throw new Error("Could not save current space");
+      if (this.unloaded) return false;
+      if (created) {
+        this.spaces.push(created);
+        try { await this.persistSettings(); } catch (error) { this.spaces.pop(); throw error; }
+        if (this.unloaded) return false;
+      }
+      for (const modal of [...this.modals].reverse()) modal.close();
+      for (const type of [viewType, graphViewType, memoryViewType]) this.app.workspace.detachLeavesOfType(type);
+      this.unsubscribeChat?.();
+      await old?.dispose();
+      if (this.unloaded) return false;
+      this.activeSpace = selected;
+      this.app.saveLocalStorage("dendrite-space", selected ?? null);
+      this.activateSpace(space);
+      if (view === "chat") await this.openChat();
+      else if (view === "graph") await this.openGraph();
+      else await this.openMemory();
+      return true;
+    } catch {
+      if (!this.unloaded) new Notice(t("storageWrite"));
+      return false;
+    } finally {
+      this.switchingSpace = false;
+      this.notify();
+    }
   }
 
   onunload() {
@@ -159,7 +252,7 @@ export default class Dendrite extends Plugin {
     for (const modal of [...this.modals].reverse()) modal.close();
     this.connection?.abort();
     this.auxiliary?.abort();
-    this.auth?.dispose();
+    const authDone = this.auth?.dispose();
     this.live.dispose();
     this.mock.dispose();
     this.codex.dispose();
@@ -167,7 +260,7 @@ export default class Dendrite extends Plugin {
     this.quota.dispose();
     this.usage = undefined;
     const vault = this.app.vault as ReloadingVault;
-    const pending = Promise.all([vault[shutdown], this.controller?.dispose(), this.auxiliaryDone, this.memory?.whenIdle()])
+    const pending = Promise.all([vault[shutdown], this.controller?.dispose(), this.auxiliaryDone, this.memory?.whenIdle(), authDone])
       .then(() => { if (vault[shutdown] === pending) delete vault[shutdown]; });
     vault[shutdown] = pending;
   }
@@ -383,15 +476,22 @@ export default class Dendrite extends Plugin {
     return true;
   }
 
-  async connect(different = false) {
+  async connect(different = false, restoreOnly = false) {
     if (this.connection || this.providerBusy) return;
     const operation = new AbortController();
     this.connection = operation;
     this.notify();
     try {
-      await this.auth.signIn(operation.signal, different);
+      const restored = !different && (!!this.auth.account || await this.auth.restore());
+      if (operation.signal.aborted) return;
+      if (!restored) {
+        if (restoreOnly) return;
+        await this.auth.signIn(operation.signal, different);
+      }
       this.using = this.live;
       this.liveSelected = true;
+      this.models = [];
+      this.app.saveLocalStorage("dendrite-provider", "chatgpt");
       const signal = AbortSignal.any([operation.signal, AbortSignal.timeout(20_000)]);
       this.models = await this.live.getModels(signal);
       this.loadModelOptions(this.live);
@@ -414,6 +514,7 @@ export default class Dendrite extends Plugin {
     this.app.saveLocalStorage("dendrite-provider", "mock");
     this.notify();
     try {
+      if (!this.auth.account) await this.auth.restore();
       await this.auth.signOut(operation.signal);
     } catch {
       if (!operation.signal.aborted) new Notice(t("revocation"));
@@ -435,7 +536,11 @@ export default class Dendrite extends Plugin {
     const documents = (chat.ui.documents ?? []).filter(document => linkedIds.has(document.id));
     const documentVersions = documents.map(({ id, path }) => [id, path, this.app.vault.getFileByPath(path)?.stat]);
     const options = this.requestOptions(settings, projectId);
-    const revision = JSON.stringify([prompt, history, settings, branch.summary, projectId, provider, model, options, documentVersions]);
+    const pinVersions = settings.pins.map(({ path, memoryId }) => {
+      const current = memoryId ? this.memory?.byId(memoryId)?.path ?? path : path;
+      return [current, this.app.vault.getFileByPath(current)?.stat];
+    });
+    const revision = JSON.stringify([prompt, history, settings, branch.summary, projectId, provider, model, options, documentVersions, pinVersions]);
     return { revision, history, prompt, settings, projectId, provider, model, documents, options };
   }
 
@@ -644,7 +749,7 @@ export default class Dendrite extends Plugin {
 
   private persistSettings(folder = this.folder, concurrency = this.concurrency, external = this.externalConfig,
     generationMinutes = this.generationMinutes, codexPath = this.codexPath) {
-    return this.saveData({ folder, concurrency, codexPath, generationMinutes,
+    return this.saveData({ folder, concurrency, codexPath, generationMinutes, spaces: this.spaces,
       endpoint: external?.endpoint, externalModel: external?.model });
   }
 

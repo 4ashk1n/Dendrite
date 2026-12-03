@@ -73,5 +73,14 @@ export function workspaceHeader(parent: HTMLElement, plugin: Dendrite, selected:
     const button = iconButton(nav, icon, t(label), run, { text: true, cls: "dendrite-nav-item" });
     if (id === selected) button.setAttribute("aria-current", "page");
   }
-  return header.createDiv("dendrite-workspace-actions");
+  const actions = header.createDiv("dendrite-workspace-actions");
+  const space = plugin.spaces.find(item => item.id === plugin.activeSpace);
+  menuButton(actions, "folders", space?.name ?? t("dendriteSpaces"), () => [
+    { icon: "folder", label: t("defaultDendriteSpace"), checked: !plugin.activeSpace,
+      run: () => { void plugin.switchSpace(undefined, selected); } },
+    ...plugin.spaces.map(item => ({ icon: "folder", label: item.name, checked: item.id === plugin.activeSpace,
+      run: () => { void plugin.switchSpace(item.id, selected); } })),
+    { icon: "folder-plus", label: t("newDendriteSpace"), run: () => plugin.createSpace(selected) },
+  ], { cls: "dendrite-spaces-button", text: true });
+  return actions;
 }

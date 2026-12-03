@@ -13,6 +13,7 @@ import { newChat, parseChat, validContext } from "../src/domain.ts";
 import type { Branch, Turn } from "../src/domain.ts";
 import { approvedFolders, findConcepts, isApproved, memoryHeader, newMemory, parseConceptSuggestions,
   rankMetadata, readMemoryHeader, undoKnowledge, updateKnowledge } from "../src/memory.ts";
+import { conversationGraph } from "../src/graph.ts";
 import { MockProvider } from "../src/provider.ts";
 import type { Request, StreamEvent } from "../src/provider.ts";
 
@@ -229,4 +230,40 @@ test("an explicitly requested explanation can be saved and tagged even without a
     title: "теорема Фалеса", body: answer.replaceAll("**", ""), tags: ["геометрия"],
   });
   assert.equal(replyMemory(prompt, answer, catalog, true)?.body, answer);
+});
+
+test("linked mode budgets explicitly attached notes and keeps project retrieval out", () => {
+  const { fork, history } = fixture();
+  const plan = buildContext({ settings: { ...defaultContext, mode: "linked" }, quote: fork.anchor,
+    prompt: "Question", history, sources: [
+      { id: "pin", kind: "pin", label: "Explicit.md", text: "Selected knowledge. ".repeat(2000) },
+      { id: "global", kind: "global", label: "Global.md", text: "Global preference" },
+      { id: "project", kind: "project", label: "Project.md", text: "Unlinked knowledge" },
+    ] });
+  assert.equal(plan.allowance, 4096);
+  assert.ok(plan.tokens <= plan.allowance);
+  assert.equal(plan.parts.find(item => item.id === "pin")?.excerpted, true);
+  assert.match(JSON.stringify(plan.messages), /Selected knowledge/u);
+  assert.doesNotMatch(JSON.stringify(plan.messages), /Unlinked knowledge|approved takeaway/u);
+  assert.ok(plan.messages.some(message => message.content === "current branch reply"));
+});
+
+test("the graph distinguishes note provenance, wiki links and context attachment", async () => {
+  const { chat, root, later, fork } = fixture();
+  const project = { ...newMemory("project", "Project"), path: "Memory/Project.md" };
+  const entry = { ...newMemory("entry", "Entry"), path: "Memory/Entry.md", projectId: project.id,
+    sources: [{ branchId: fork.id, messageId: later.assistant.id }] };
+  const other = { ...newMemory("project", "Separate"), path: "Memory/Separate.md" };
+  chat.conversation.projectId = project.id;
+  const controller = new ChatController(chat, { save: async () => {} });
+  controller.setMemoryPin(root, entry, true);
+  const graph = conversationGraph(chat, false, [project, entry, other]);
+  const id = "memory-" + entry.id;
+  assert.ok(graph.edges.some(edge => edge.kind === "memory-origin" && edge.from === later.assistant.id && edge.to === id));
+  assert.ok(graph.edges.some(edge => edge.kind === "memory-link" && edge.from === id && edge.to === "memory-" + project.id));
+  assert.ok(graph.edges.some(edge => edge.kind === "memory-context" && edge.from === id && edge.to === root.id));
+  assert.ok(!graph.nodes.some(node => node.memory?.id === other.id));
+  controller.setMemoryPin(root, entry, false);
+  assert.ok(!conversationGraph(chat, false, [project, entry]).edges.some(edge => edge.kind === "memory-context"));
+  await controller.dispose();
 });

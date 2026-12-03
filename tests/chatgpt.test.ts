@@ -105,10 +105,17 @@ test("OAuth binds loopback state and PKCE, validates signed identity, rotates cr
     return new Response(null, { status: 200 });
   };
 
-  const auth = new ChatGptAuth({
-    get: key => registration.get(key),
-    set: (key, value) => { registration.set(key, value); },
-  }, url => {
+  const registrations = {
+    get: (key: string) => registration.get(key),
+    set: (key: string, value: unknown) => { registration.set(key, value); },
+  };
+  const disk = new Map<string, unknown>();
+  const sessions: import("../src/oauth.ts").SessionStore = {
+    read: async key => disk.get(key),
+    write: async (key, session) => { disk.set(key, structuredClone(session)); },
+    remove: async key => { disk.delete(key); },
+  };
+  const auth = new ChatGptAuth(registrations, url => {
     query = new URL(url);
     callback = (async () => {
       const redirect = new URL(query.searchParams.get("redirect_uri") ?? "");
@@ -126,7 +133,10 @@ test("OAuth binds loopback state and PKCE, validates signed identity, rotates cr
       assert.equal(correct.status, 200);
       await correct.text();
     })();
-  }, http);
+  }, http, sessions);
+  const restart = () => new ChatGptAuth(registrations, () => assert.fail("Unexpected browser login"), http, sessions);
+  const restored = restart();
+  const rotated = restart();
   try {
     await assert.rejects(auth.signIn(signal()), { message: "consent" });
     await callback;
@@ -138,13 +148,20 @@ test("OAuth binds loopback state and PKCE, validates signed identity, rotates cr
     assert.equal(auth.account, "oaiapp_test");
     assert.equal(auth.saved, "oaiapp_test");
     assert.doesNotMatch(JSON.stringify([...registration]), /access-synthetic|refresh-synthetic|id_token/u);
-    assert.deepEqual(await Promise.all([auth.accessToken(signal()), auth.accessToken(signal())]),
+    await auth.dispose();
+    assert.equal(await restored.restore(), true);
+    assert.deepEqual(await Promise.all([restored.accessToken(signal()), restored.accessToken(signal())]),
       ["replacement-synthetic", "replacement-synthetic"]);
     assert.equal(refreshes, 1);
-    await auth.signOut(signal());
+    await restored.dispose();
+    assert.equal(await rotated.restore(), true);
+    assert.equal(await rotated.accessToken(signal()), "replacement-synthetic");
+    assert.equal(refreshes, 1);
+    await rotated.signOut(signal());
     assert.equal(revoked, true);
-    assert.equal(auth.account, undefined);
+    assert.equal(rotated.account, undefined);
+    assert.equal(disk.size, 0);
   } finally {
-    auth.dispose();
+    await Promise.all([auth.dispose(), restored.dispose(), rotated.dispose()]);
   }
 });

@@ -1,4 +1,4 @@
-export const modes = ["full", "smart", "minimal", "isolated", "manual"] as const;
+export const modes = ["full", "smart", "minimal", "isolated", "manual", "linked"] as const;
 export type ContextMode = typeof modes[number];
 export type NotePin = { path: string; memoryId?: string };
 export type Summary = { text: string; ids: string[]; digest: string };

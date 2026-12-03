@@ -29,6 +29,14 @@ test("import copies existing text, never overwrites it, and bounds the context e
     assert.match((await documents.sources([entry], defaultContext))[0].text!, /Document excerpt truncated/u);
     assert.equal((await documents.sources([entry], { ...defaultContext, mode: "minimal" }))[0].text, undefined);
     assert.equal((await documents.sources([entry], { ...defaultContext, excluded: [documentSourceId(entry.id)] }))[0].text, undefined);
+    await writeFile(join(folder, "Native.md"), "Initial Markdown");
+    const native = await documents.linkVaultNote("Native.md");
+    assert.equal(native, "Native.md");
+    const linked = { ...entry, path: native, vaultNote: true as const };
+    assert.equal((await documents.sources([linked], defaultContext))[0].text, "Initial Markdown");
+    await writeFile(join(folder, native), "Edited Markdown");
+    assert.equal((await documents.sources([linked], defaultContext))[0].text, "Edited Markdown");
+    await assert.rejects(documents.linkVaultNote("Evidence.txt"));
     const refused = await documents.sources([{ ...entry, path: "Evidence.txt" }], defaultContext);
     assert.equal(refused[0].text, undefined);
   } finally {

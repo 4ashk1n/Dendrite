@@ -122,6 +122,8 @@
 .dendrite-workspace-nav button[aria-current="page"],
 .dendrite-memory-nav button[aria-current="page"] { background: var(--d-surface); color: var(--d-text); font-weight: 650; }
 .dendrite-workspace-actions { justify-content: flex-end; margin-inline-start: auto; min-width: 0; }
+.dendrite-spaces-button { min-width: 32px; max-width: min(28vw, 180px); }
+.dendrite-spaces-button .dendrite-action-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dendrite-provider { min-width: 0; }
 .dendrite-provider > span,
 .dendrite-plan-label { color: var(--d-muted); font-size: 12px; }
@@ -645,6 +647,8 @@
   box-shadow: inset 0 0 0 2px var(--color-yellow);
 }
 .edge-document { --edge-color: var(--color-yellow); }
+.edge-memory-origin, .edge-memory-link { --edge-color: var(--color-purple); }
+.edge-memory-context { --edge-color: var(--color-pink); }
 .dendrite-graph-preview {
   display: -webkit-box;
   -webkit-box-orient: vertical;

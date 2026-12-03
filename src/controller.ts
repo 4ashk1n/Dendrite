@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { forkBranch, mergeSnapshot, resolveMessages } from "./branches.ts";
-import { contextDocumentPath, contextLimits, documentSourceId, inside, maxDocuments, scopedPath } from "./context-types.ts";
+import { contextDocumentPath, defaultContext, contextLimits, documentSourceId, inside, maxDocuments, scopedPath } from "./context-types.ts";
 import type { ContextSettings, Summary } from "./context-types.ts";
 import type { Branch, Camera, Chat, ContextDocument, ErrorCode, NodeLayout, Point, Scroll, Turn } from "./domain.ts";
 import { movedPath } from "./memory.ts";
@@ -87,9 +87,29 @@ export class ChatController {
 
   setContext(branch: Branch, context: ContextSettings) {
     if (this.disposed || branch.archived) return;
+    const pinsChanged = JSON.stringify(branch.context?.pins ?? []) !== JSON.stringify(context.pins)
+      || context.pins.some(pin => !!pin.memoryId) &&
+        (branch.context?.mode !== context.mode || JSON.stringify(branch.context?.excluded) !== JSON.stringify(context.excluded));
     branch.context = context;
-    this.scheduleSave();
-    this.notify();
+    if (pinsChanged) this.graphChanged();
+    else { this.scheduleSave(); this.notify(); }
+  }
+
+  setMemoryPin(branch: Branch, note: { id: string; path: string }, attached: boolean) {
+    if (this.disposed || branch.archived || !this.chat.branches.includes(branch)) return;
+    const settings = branch.context ?? defaultContext;
+    const pins = settings.pins.filter(pin => pin.memoryId !== note.id && pin.path !== note.path);
+    if (attached && pins.length >= contextLimits.pins) throw new Error("Too many pins");
+    if (attached) pins.push({ path: note.path, memoryId: note.id });
+    if (JSON.stringify(pins) === JSON.stringify(settings.pins)) return;
+    branch.context = { ...settings, pins, excluded: settings.excluded.filter(id => id !== "memory:" + note.id) };
+    this.graphChanged();
+  }
+
+  setMemoryPosition(id: string, position: Point) {
+    if (this.disposed) return;
+    (this.chat.ui.messageNodes ??= {})[id] = position;
+    this.graphChanged();
   }
 
   setProject(id?: string) {
@@ -212,13 +232,13 @@ export class ChatController {
     this.graphChanged();
   }
 
-  addDocument(path: string, position: Point) {
+  addDocument(path: string, position: Point, vaultNote?: true) {
     if (this.disposed || !contextDocumentPath(path)) throw new Error("Invalid document path");
     const documents = this.chat.ui.documents ??= [];
     const existing = documents.find(document => document.path === path);
     if (existing) return existing;
     if (documents.length >= maxDocuments) throw new Error("Too many document nodes");
-    const node = { id: randomUUID(), path, ...position };
+    const node = { id: randomUUID(), path, ...position, ...(vaultNote ? { vaultNote } : {}) };
     documents.push(node);
     this.graphChanged();
     return node;
@@ -259,7 +279,7 @@ export class ChatController {
     let changed = false;
     for (const document of documents) {
       const moved = movedPath(document.path, oldPath, path);
-      if (moved !== document.path && inside(moved, folder) && contextDocumentPath(moved) && !occupied.has(moved)) {
+      if (moved !== document.path && (document.vaultNote ? /\.md$/iu.test(moved) : inside(moved, folder)) && contextDocumentPath(moved) && !occupied.has(moved)) {
         occupied.delete(document.path);
         document.path = moved;
         occupied.add(moved);

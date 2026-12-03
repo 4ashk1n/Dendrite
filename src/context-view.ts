@@ -125,8 +125,8 @@ export class ContextInspector extends Modal {
     const cards = this.contentEl.createEl("fieldset", { cls: "dendrite-mode-field" });
     cards.createEl("legend", { text: t("contextMode") });
     const grid = cards.createDiv("dendrite-mode-grid");
-    const marks = { full: "layers", smart: "sparkles", minimal: "minus", isolated: "focus", manual: "list-checks" } as const;
-    const descriptions = { full: "fullHint", smart: "smartHint", minimal: "minimalHint", isolated: "isolatedHint", manual: "manualHint" } as const;
+    const marks = { full: "layers", smart: "sparkles", minimal: "minus", isolated: "focus", manual: "list-checks", linked: "link-2" } as const;
+    const descriptions = { full: "fullHint", smart: "smartHint", minimal: "minimalHint", isolated: "isolatedHint", manual: "manualHint", linked: "linkedHint" } as const;
     for (const mode of modes) {
       const card = grid.createEl("label", { cls: "dendrite-mode-card" });
       const radio = card.createEl("input", { attr: { type: "radio", name: "dendrite-context-mode", value: mode } });
@@ -257,7 +257,7 @@ export class ContextInspector extends Modal {
     const budget = this.panel.createDiv("dendrite-budget");
     const top = budget.createDiv("dendrite-budget-header");
     top.createEl("strong", { text: t("contextEstimate") });
-    const available = plan.settings.budget - plan.settings.reserve;
+    const available = plan.allowance;
     top.createSpan({ text: plan.tokens.toLocaleString() + " / " + available.toLocaleString() + " " + t("contextTokenUnit") });
     const meter = budget.createEl("progress", { attr: { max: available, value: Math.min(plan.tokens, available),
       "aria-label": t("contextEstimate") } });

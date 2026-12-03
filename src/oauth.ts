@@ -20,6 +20,12 @@ const clientPattern = /^oaiapp_[a-zA-Z0-9_-]+$/u;
 
 type Registration = { client: string; subject: string; email?: string };
 type Session = { registration: Registration; access: string; refresh: string; expires: number };
+export type SessionStore = {
+  read(key: string): Promise<unknown>;
+  write(key: string, session: Session): Promise<void>;
+  remove(key: string): Promise<void>;
+};
+
 export type AccountStore = {
   get(key: string): unknown;
   set(key: string, value: unknown): void;
@@ -91,7 +97,44 @@ export class ChatGptAuth {
     private readonly registrations: AccountStore,
     private readonly openBrowser: (url: string) => void | Promise<void>,
     private readonly http: Http = openAiHttp,
+    private readonly sessions?: SessionStore,
+    private readonly persistenceError: () => void = () => {},
   ) {}
+
+  async restore() {
+    const registration = this.registration();
+    if (!registration || !this.sessions) return false;
+    try {
+      const data = record(await this.sessions.read(this.hostId()));
+      if (this.lifecycle.signal.aborted) return false;
+      const saved = record(data.registration);
+      if (saved.client !== registration.client || saved.subject !== registration.subject ||
+        typeof data.access !== "string" || !data.access || typeof data.refresh !== "string" || !data.refresh ||
+        typeof data.expires !== "number" || !Number.isFinite(data.expires)) return false;
+      this.session = { registration, access: data.access, refresh: data.refresh, expires: data.expires };
+      return true;
+    } catch {
+      this.reportPersistenceError();
+      return false;
+    }
+  }
+
+  private reportPersistenceError() {
+    if (!this.lifecycle.signal.aborted) this.persistenceError();
+  }
+
+  private async persist(session?: Session) {
+    if (!this.sessions) return;
+    const key = this.hostId();
+    try {
+      if (session) await this.sessions.write(key, session);
+      else await this.sessions.remove(key);
+    } catch {
+      // A previously encrypted refresh token may already be rotated or belong to a replaced session.
+      if (session) await this.sessions.remove(key).catch(() => undefined);
+      this.reportPersistenceError();
+    }
+  }
 
   get account(): string | undefined {
     return this.session?.registration.email ?? this.session?.registration.client;
@@ -122,8 +165,13 @@ export class ChatGptAuth {
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
     });
     if (response.status === 400) {
-      void response.body?.cancel().catch(() => undefined);
-      throw new ProviderError("auth");
+      const detail = record(await response.json().catch(() => undefined));
+      const error = typeof detail.error === "string" ? detail.error : record(detail.error).code;
+      if (fields.grant_type !== "refresh_token" || ["invalid_grant", "invalid_refresh_token", "token_expired",
+        "refresh_token_expired", "refresh_token_invalidated", "refresh_token_reused"].includes(String(error))) {
+        throw new ProviderError("auth");
+      }
+      throw new ProviderError("provider");
     }
     ensureOk(response);
     return record(await response.json());
@@ -154,9 +202,9 @@ export class ChatGptAuth {
     return { client, subject: sub, email: typeof email === "string" ? email : undefined };
   }
 
-  private tokens(data: Record<string, unknown>, registration: Registration): Session {
+  private tokens(data: Record<string, unknown>, registration: Registration, refreshing = false): Session {
     const { scope, token_type, access_token, refresh_token, expires_in } = data;
-    if (typeof scope !== "string" || !scope.split(/\s+/u).includes(planScope)) throw new ProviderError("consent");
+    if (!(refreshing && scope === undefined) && (typeof scope !== "string" || !scope.split(/\s+/u).includes(planScope))) throw new ProviderError("consent");
     if (typeof token_type !== "string" || token_type.toLowerCase() !== "bearer"
       || typeof access_token !== "string" || !access_token || typeof refresh_token !== "string" || !refresh_token
       || typeof expires_in !== "number" || !Number.isFinite(expires_in) || expires_in <= 0) {
@@ -208,6 +256,8 @@ export class ChatGptAuth {
       scoped.throwIfAborted();
       this.registrations.set("registration", registration);
       this.session = session;
+      if (this.sessions) await this.persist(session);
+      else this.reportPersistenceError();
     });
   }
 
@@ -218,16 +268,18 @@ export class ChatGptAuth {
     if (session.expires > Date.now() + 60_000) return session.access;
     this.refreshing ??= this.exclusive(async () => {
       // A cancelled chat must not abandon a refresh after the server rotates its token.
-      const scoped = AbortSignal.any([this.lifecycle.signal, AbortSignal.timeout(20_000)]);
+      const scoped = AbortSignal.timeout(20_000);
       try {
         const data = await this.token({
           grant_type: "refresh_token", client_id: session.registration.client, refresh_token: session.refresh,
         }, scoped);
         scoped.throwIfAborted();
-        this.session = this.tokens(data, session.registration);
+        this.session = this.tokens(data, session.registration, true);
+        await this.persist(this.session);
       } catch (error) {
         if (error instanceof ProviderError && (error.code === "auth" || error.code === "consent")) {
           this.session = undefined;
+          await this.persist();
         }
         throw error;
       }
@@ -242,6 +294,7 @@ export class ChatGptAuth {
     return this.exclusive(async () => {
       const session = this.session;
       this.session = undefined;
+      await this.persist();
       if (!session) return;
       const scoped = AbortSignal.any([signal, this.lifecycle.signal, AbortSignal.timeout(15_000)]);
       const discovery = await this.http(issuer + "/.well-known/openid-configuration", { signal: scoped });
@@ -261,8 +314,9 @@ export class ChatGptAuth {
     });
   }
 
-  dispose() {
+  async dispose() {
     this.lifecycle.abort();
+    await this.operation?.catch(() => undefined);
     this.session = undefined;
   }
 }

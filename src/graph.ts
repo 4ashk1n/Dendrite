@@ -69,16 +69,18 @@ export function graphProjection(chat: Chat) {
   return { nodes, edges, groups: [...groupsByLabel.values()] };
 }
 
-export type ConversationChatNode = GraphNode & { id: string; message?: Message; mateId?: string; draft?: boolean; document?: undefined };
+import type { MemoryRecord } from "./memory.ts";
+
+export type ConversationChatNode = GraphNode & { id: string; message?: Message; mateId?: string; draft?: boolean; document?: undefined; memory?: undefined };
 export type ConversationNode = ConversationChatNode | (Point & {
-  id: string; width: number; height: number; document: ContextDocument; branch?: undefined; message?: undefined; mateId?: undefined; draft?: undefined; group?: undefined;
+  id: string; width: number; height: number; document: ContextDocument; memory?: MemoryRecord; branch?: undefined; message?: undefined; mateId?: undefined; draft?: undefined; group?: undefined;
 });
 export const branchPalette = [
   ["--color-purple", "#8658c8"], ["--color-cyan", "#0395a5"],
   ["--color-green", "#3b9f5e"], ["--color-orange", "#cc7620"],
 ] as const;
 export type ConversationEdge = Omit<GraphEdge, "kind"> & {
-  kind: GraphEdge["kind"] | "message" | "reply" | "document"; detached?: boolean; path?: boolean;
+  kind: GraphEdge["kind"] | "message" | "reply" | "document" | "memory-origin" | "memory-link" | "memory-context"; detached?: boolean; path?: boolean;
 };
 
 /** Fixed-size cards form sorted lanes, so pan and zoom only visit intersecting ranges. */
@@ -123,7 +125,7 @@ export class GraphViewport {
 export const draftNodeId = (branchId: string) => "draft-" + branchId;
 export const pairGap = 100;
 
-export function conversationGraph(chat: Chat, showArchived = false) {
+export function conversationGraph(chat: Chat, showArchived = false, memory: MemoryRecord[] = []) {
   const base = graphProjection(chat);
   const nodes: ConversationNode[] = [];
   const edges: ConversationEdge[] = [];
@@ -189,6 +191,41 @@ export function conversationGraph(chat: Chat, showArchived = false) {
       edges.push({ id: "document-" + id + "-" + branch.id, from: id, to: branch.id, kind: "document" });
     }
   }
+  const chatNodes = new Map(nodes.map(node => [node.id, node]));
+  const pinned = new Set(chat.branches.filter(branch => chatNodes.has(branch.id))
+    .flatMap(branch => branch.context?.pins.flatMap(pin => pin.memoryId ? [pin.memoryId] : []) ?? []));
+  const selected = memory.filter(note => pinned.has(note.id) || note.id === chat.conversation.projectId
+    || note.projectId !== undefined && note.projectId === chat.conversation.projectId
+    || note.sources.some(source => chatNodes.has(source.branchId)));
+  const originIds = new Map(selected.map(note => [note.id, note.sources.flatMap(source => {
+    if (!chatNodes.get(source.branchId)) return [];
+    return [source.messageId && chatNodes.has(source.messageId) ? source.messageId : source.branchId];
+  })]));
+  const left = nodes.reduce((value, node) => Math.min(value, node.x), 0) - nodeWidth - 64;
+  const slots = new Set<number>();
+  for (const note of selected) {
+    const origin = originIds.get(note.id)?.[0];
+    const top = origin ? chatNodes.get(origin)?.y ?? 0 : 0;
+    let slot = Math.round(top / 110);
+    while (slots.has(slot)) slot++;
+    slots.add(slot);
+    const id = "memory-" + note.id;
+    const position = chat.ui.messageNodes?.[note.id] ?? { x: left, y: slot * 110 };
+    nodes.push({ id, ...position, width: nodeWidth, height: nodeHeight,
+      document: { id, path: note.path, ...position }, memory: note });
+    for (const from of new Set(originIds.get(note.id))) edges.push({ id: "origin-" + from + "-" + id, from, to: id, kind: "memory-origin" });
+    const related = new Set([...note.links, ...(note.projectId ? [note.projectId] : [])]);
+    for (const linked of related) edges.push({ id: "wiki-" + id + "-" + linked, from: id, to: "memory-" + linked, kind: "memory-link" });
+  }
+  for (const branch of chat.branches) {
+    for (const pin of branch.context?.pins ?? []) {
+      if (!pin.memoryId) continue;
+      const from = "memory-" + pin.memoryId;
+      const detached = branch.context?.excluded.includes("memory:" + pin.memoryId) ||
+        branch.context?.mode === "minimal" || branch.context?.mode === "isolated";
+      edges.push({ id: "memory-context-" + from + "-" + branch.id, from, to: branch.id, kind: "memory-context", detached });
+    }
+  }
   const ids = new Set(nodes.map(node => node.id));
   const groups = new Set(nodes.flatMap(node => node.group ? [node.group] : []));
   return { nodes, edges: edges.filter(edge => ids.has(edge.from) && ids.has(edge.to)),
@@ -225,8 +262,8 @@ export function canvasProjection(chat: Chat, labels: Record<GraphEdge["kind"], s
         }))],
       edges: graph.edges.filter(edge => !edge.detached).map(edge => ({
         id: edge.id, fromNode: edge.from, toNode: edge.to, toEnd: "arrow",
-        ...(edge.kind === "message" || edge.kind === "reply" ? {} : edge.kind === "document" ? { color: "3" }
-            : { label: labels[edge.kind], color: { branch: "5", revision: "6", merge: "2" }[edge.kind] }),
+        ...(edge.kind === "document" ? { color: "3" } : edge.kind === "branch" || edge.kind === "revision" || edge.kind === "merge"
+          ? { label: labels[edge.kind], color: { branch: "5", revision: "6", merge: "2" }[edge.kind] } : {}),
       })),
     };
   }

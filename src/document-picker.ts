@@ -6,12 +6,14 @@ import type { ContextDocuments } from "./documents.ts";
 import { t } from "./i18n.ts";
 
 export class DocumentPicker extends FuzzySuggestModal<TFile> {
-  constructor(app: App, private readonly documents: ContextDocuments, private readonly choose: (file: TFile) => void) {
+  constructor(app: App, private readonly documents: ContextDocuments, private readonly choose: (file: TFile) => void,
+    private readonly allMarkdown = false) {
     super(app);
-    this.setPlaceholder(t("documentPicker"));
+    this.setPlaceholder(t(allMarkdown ? "graphMarkdownPick" : "documentPicker"));
   }
 
   getItems() {
+    if (this.allMarkdown) return this.app.vault.getMarkdownFiles().filter(file => this.documents.isVaultNote(file.path));
     const start = this.app.vault.getAbstractFileByPath(this.documents.folder);
     if (!(start instanceof TFolder)) return [];
     const files: TFile[] = [];
@@ -26,7 +28,7 @@ export class DocumentPicker extends FuzzySuggestModal<TFile> {
     return files;
   }
 
-  getItemText(file: TFile) { return file.path.slice(this.documents.folder.length + 1); }
+  getItemText(file: TFile) { return this.allMarkdown ? file.path : file.path.slice(this.documents.folder.length + 1); }
   onChooseItem(file: TFile) { this.choose(file); }
 }
 
