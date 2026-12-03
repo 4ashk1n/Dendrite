@@ -15,7 +15,7 @@ export class GraphMinimap {
   private viewportKey = "";
 
   constructor(private readonly root: HTMLButtonElement, pan: (point: Point) => void, signal: AbortSignal) {
-    labelAction(root, t("graphMinimap"), false);
+    labelAction(root, t("graphMinimap"));
     this.surface = root.createEl("canvas", { attr: { width: miniWidth, height: miniHeight, "aria-hidden": "true" } });
     this.viewport = root.createSpan("dendrite-minimap-viewport");
     const recenter = (event: MouseEvent) => {

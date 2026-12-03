@@ -416,7 +416,7 @@
   pointer-events: auto;
   user-select: none;
 }
-.dendrite-graph-node[aria-pressed="true"] { outline: 2px solid color-mix(in srgb, var(--d-muted) 75%, transparent); }
+.dendrite .dendrite-graph-card > .dendrite-graph-node[aria-pressed="true"] { border-color: var(--d-muted); }
 .dendrite button.dendrite-graph-node.is-current strong::before {
   content: "";
   display: inline-block;
@@ -1096,3 +1096,21 @@
   width: 4px; height: 4px; border-radius: 50%;
   background: var(--text-muted); opacity: .45; transform: translateX(-1px);
 }
+
+/* Obsidian uses aria-label as tooltip text unless this inherited flag is set. */
+.dendrite,
+.dendrite-no-tooltip,
+.dendrite-sidebar-usage,
+.menu:has(.dendrite-menu-title),
+.notice:has(.dendrite-summary-offer) { --no-tooltip: true; }
+
+.dendrite-model-picker-row {
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 12px; align-items: center;
+}
+.dendrite-model-picker-row:has(.dendrite-reasoning-field[hidden]) { grid-template-columns: minmax(0, 1fr); }
+.dendrite-inspector-modal .dendrite-model-picker-row .dendrite-model-select {
+  padding-inline: 8px; border: 1px solid var(--background-modifier-border); border-radius: 8px;
+}
+.dendrite-reasoning-field { min-width: 0; }
+.dendrite-reasoning-field .dendrite-selected-effort { display: block; margin-inline-start: 2px; }

@@ -102,6 +102,7 @@ export class ContextInspector extends Modal {
   private status!: HTMLElement;
   private closed = false;
   private finishInspection?: () => void;
+  private readonly lifetime = new AbortController();
 
   constructor(private readonly plugin: Dendrite, private readonly branch: Branch,
     private readonly draft?: { get: () => DraftPreview; save: (settings: ContextSettings) => void }) { super(plugin.app); }
@@ -113,7 +114,7 @@ export class ContextInspector extends Modal {
     const active = settings.mode === "linked" ? "smart" : settings.mode;
     this.setTitle(t("requestSettings"));
     this.modalEl.addClass("dendrite-inspector-modal");
-    renderModelSettings(this.contentEl, this.plugin);
+    renderModelSettings(this.contentEl, this.plugin, this.lifetime.signal);
     const section = this.contentEl.createDiv("dendrite-request-section");
     section.createEl("h3", { text: t("contextMode") });
     const grid = section.createDiv("dendrite-mode-grid");
@@ -168,7 +169,13 @@ export class ContextInspector extends Modal {
     void this.refresh();
   }
 
-  onClose() { this.closed = true; this.version++; this.finishInspection?.(); this.contentEl.empty(); }
+  onClose() {
+    this.closed = true;
+    this.version++;
+    this.lifetime.abort();
+    this.finishInspection?.();
+    this.contentEl.empty();
+  }
 
   pickNote() {
     if (!this.closed) this.plugin.showModal(new PinPicker(this.plugin, pin => {

@@ -14,6 +14,5 @@ export function renderMessageTokens(element: HTMLElement, answer: Turn["assistan
   element.dataset.count = String(count);
   const title = t(role === "user" ? "requestInputTokens" : "outputTokens") + " · "
     + count.toLocaleString(lang) + " · " + t(estimated ? "estimated" : "reported");
-  element.title = title;
   element.setAttribute("aria-label", title);
 }

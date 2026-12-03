@@ -37,7 +37,9 @@ import { UsageBar } from "./usage-view.ts";
 
 export type DraftPreview = { prompt: string; fork?: string; settings?: ContextSettings };
 export type ContextPreview = { branchId: string; revision: string; provider: Provider["id"];
-  request: Request; plan: PreparedContext; graphSources: Map<string, string>; graphExcluded: Map<string, string> };
+  request: Request; plan: PreparedContext; graphSources: Map<string, string>; graphExcluded: Map<string, string>;
+  graphOmitted: Map<string, ContextOmission> };
+export type ContextOmission = "budget" | "mode" | "covered" | "unavailable";
 
 // Obsidian evaluates a fresh plugin module after re-enabling it in the same vault.
 const shutdown = Symbol.for("dendrite.vaultShutdown");
@@ -142,7 +144,7 @@ export default class Dendrite extends Plugin {
     this.app.workspace.onLayoutReady(() => this.mountSidebarUsage());
     this.registerEvent(this.app.workspace.on("layout-change", () => this.mountSidebarUsage()));
     this.addCommand({ id: "open-chat", name: t("name"), callback: () => { void this.openChat(); } });
-    this.addRibbonIcon("git-fork", t("name"), () => { void this.openGraph(); });
+    this.addRibbonIcon("git-fork", t("name"), () => { void this.openGraph(); }).addClass("dendrite-no-tooltip");
     this.addCommand({ id: "open-graph", name: t("graph"), callback: () => { void this.openGraph(); } });
     this.addCommand({ id: "open-memory", name: t("memory"), callback: () => { void this.openMemory(); } });
     this.registerObsidianProtocolHandler("dendrite", async params => {
@@ -285,6 +287,7 @@ export default class Dendrite extends Plugin {
   showModal(modal: Modal) {
     if (this.unloaded) return;
     modal.modalEl.setAttribute("lang", uiLanguage());
+    modal.modalEl.addClass("dendrite-no-tooltip");
     const close = modal.onClose.bind(modal);
     modal.onClose = () => {
       this.modals.delete(modal);
@@ -594,13 +597,23 @@ export default class Dendrite extends Plugin {
     const plan = buildContext({ prompt, history, settings, summary, quote, sources, providerContext });
     const reasons = new Map(plan.parts.map(part => [part.id, part.reason]));
     const graphSources = new Map<string, string>(), graphExcluded = new Map<string, string>();
+    const graphOmitted = new Map<string, ContextOmission>();
     const mark = (node: string, part: string) => {
-      const reason = reasons.get(part);
-      if (reason === "included") graphSources.set(node, part);
-      if (reason === "disabled") graphExcluded.set(node, part);
+      const reason = reasons.get(part) ?? "mode";
+      if (reason === "included") {
+        graphSources.set(node, part);
+        graphExcluded.delete(node);
+        graphOmitted.delete(node);
+      } else if (!graphSources.has(node)) {
+        if (reason === "disabled") graphExcluded.set(node, part);
+        else if (reason === "budget" || reason === "mode" || reason === "covered" || reason === "unavailable") {
+          graphOmitted.set(node, reason);
+        }
+      }
     };
+    const coveredBySummary = new Set(reasons.get("summary") === "included" ? summary?.ids : undefined);
     for (const { id, messages } of history) {
-      if (!reasons.has(id)) continue;
+      if (coveredBySummary.has(id) && !reasons.has(id)) reasons.set(id, "covered");
       for (const message of messages) mark(message.id, id);
     }
     if (plan.parts.some(part => part.kind === "merge")) for (const owner of this.controller?.chat.branches ?? []) {
@@ -611,7 +624,7 @@ export default class Dendrite extends Plugin {
       if (id.startsWith("memory:")) mark("memory-" + id.slice(7), id);
     }
     if (quote) mark(quote.messageId, "quote");
-    return { branchId: branch.id, revision, provider, plan, graphSources, graphExcluded, request: {
+    return { branchId: branch.id, revision, provider, plan, graphSources, graphExcluded, graphOmitted, request: {
       requestId: randomUUID(), mode: "chat", model, ...options, messages: plan.messages, instructions: plan.instructions,
     } };
   }
@@ -858,6 +871,7 @@ class HistorySettings extends PluginSettingTab {
 
   display() {
     this.containerEl.empty();
+    this.containerEl.addClass("dendrite-no-tooltip");
     let folder = this.plugin.folder;
     let concurrency = this.plugin.concurrency;
     let codexPath = this.plugin.codexPath;

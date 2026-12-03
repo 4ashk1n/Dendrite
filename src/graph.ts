@@ -107,6 +107,10 @@ export type ConversationEdge = Omit<GraphEdge, "kind"> & {
   kind: GraphEdge["kind"] | "message" | "reply" | "document" | "memory-origin" | "memory-link" | "memory-context" | "document-summary"; detached?: boolean; path?: boolean;
 };
 
+export function isContextEdge(edge: ConversationEdge, sources: Pick<ReadonlySet<string>, "has">) {
+  return !edge.detached && sources.has(edge.from) && sources.has(edge.to);
+}
+
 /** Sorted card rows bound the work done when panning or zooming. */
 export class GraphViewport {
   private readonly rows: [number, ConversationNode[]][];

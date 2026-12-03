@@ -1,4 +1,4 @@
-import { Menu, setIcon, setTooltip } from "obsidian";
+import { Menu, setIcon } from "obsidian";
 import { t, uiLanguage } from "./i18n.ts";
 import type Dendrite from "./main.ts";
 
@@ -11,24 +11,30 @@ export type MenuAction = {
   checked?: boolean;
 };
 
-export function labelAction(element: HTMLElement, label: string, tooltip = !element.textContent?.trim()) {
+export function labelAction(element: HTMLElement, label: string) {
   element.setAttribute("aria-label", label);
-  if (tooltip) setTooltip(element, label);
 }
 
-export function iconButton(parent: HTMLElement, icon: string, label: string, run: (event: MouseEvent) => void,
+export function iconButton(parent: HTMLElement, icon: string | undefined, label: string, run: (event: MouseEvent) => void,
   options: { text?: boolean; cls?: string } = {}) {
   const button = parent.createEl("button", { cls: "dendrite-action " + (options.cls ?? ""), attr: { type: "button" } });
-  const mark = button.createSpan({ cls: "dendrite-icon", attr: { "aria-hidden": "true" } });
-  setIcon(mark, icon);
+  if (icon) setIcon(button.createSpan({ cls: "dendrite-icon", attr: { "aria-hidden": "true" } }), icon);
   if (options.text) button.createSpan({ text: label, cls: "dendrite-action-text" });
-  labelAction(button, label, !options.text);
+  labelAction(button, label);
   button.addEventListener("click", run);
   return button;
 }
 
+const openMenus = new WeakMap<HTMLElement, Menu>();
+const closingClicks = new WeakMap<HTMLElement, number>();
+
 export function showActions(anchor: HTMLElement, actions: MenuAction[], signal?: AbortSignal, at?: MouseEvent) {
   if (!actions.length || signal?.aborted) return;
+  const previous = openMenus.get(anchor);
+  if (previous) {
+    previous.hide();
+    if (!at) return;
+  }
   const menu = new Menu();
   for (const action of actions) menu.addItem(item => {
     const title = anchor.doc.createDocumentFragment();
@@ -39,20 +45,36 @@ export function showActions(anchor: HTMLElement, actions: MenuAction[], signal?:
     if (action.checked !== undefined) item.setChecked(action.checked);
   });
   const hide = () => menu.hide();
+  const closeOnPress = (event: PointerEvent) => {
+    if (event.button !== 0 || !event.composedPath().includes(anchor)) return;
+    closingClicks.set(anchor, Date.now());
+    hide();
+  };
+  openMenus.set(anchor, menu);
+  if (!at) anchor.win.addEventListener("pointerdown", closeOnPress, true);
   signal?.addEventListener("abort", hide, { once: true });
   anchor.setAttribute("aria-expanded", "true");
   menu.onHide(() => {
     signal?.removeEventListener("abort", hide);
-    anchor.setAttribute("aria-expanded", "false");
+    anchor.win.removeEventListener("pointerdown", closeOnPress, true);
+    if (openMenus.get(anchor) === menu) {
+      openMenus.delete(anchor);
+      anchor.setAttribute("aria-expanded", "false");
+    }
   });
   const rect = anchor.getBoundingClientRect();
   if (at) menu.showAtMouseEvent(at);
   else menu.showAtPosition({ x: rect.left, y: rect.bottom + 4 }, anchor.doc);
 }
 
-export function menuButton(parent: HTMLElement, icon: string, label: string, actions: () => MenuAction[],
+export function menuButton(parent: HTMLElement, icon: string | undefined, label: string, actions: () => MenuAction[],
   options?: { text?: boolean; cls?: string; signal?: AbortSignal }) {
-  const button = iconButton(parent, icon, label, () => showActions(button, actions(), options?.signal), options);
+  const button = iconButton(parent, icon, label, event => {
+    const closedAt = closingClicks.get(button);
+    closingClicks.delete(button);
+    if (event.detail && closedAt !== undefined && Date.now() - closedAt < 650) return;
+    showActions(button, actions(), options?.signal);
+  }, options);
   button.setAttribute("aria-haspopup", "menu");
   button.setAttribute("aria-expanded", "false");
   return button;

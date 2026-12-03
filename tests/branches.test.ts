@@ -9,7 +9,7 @@ import { forkBranch, lineage, mergeSnapshot, resolveMessages, visiblePages, reso
 import { ChatController } from "../src/controller.ts";
 import { makeAnchor, newChat, parseChat } from "../src/domain.ts";
 import type { Branch, Turn } from "../src/domain.ts";
-import { canvasProjection, conversationGraph, draftNodeId, edgeCurve, graphProjection, GraphViewport, headerHeight, headerWidth, pairGap } from "../src/graph.ts";
+import { canvasProjection, conversationGraph, draftNodeId, edgeCurve, graphProjection, GraphViewport, headerHeight, headerWidth, pairGap, isContextEdge } from "../src/graph.ts";
 import { MockProvider } from "../src/provider.ts";
 import type { Request, StreamEvent } from "../src/provider.ts";
 import { ChatStore } from "../src/storage.ts";
@@ -380,4 +380,12 @@ test("full context retains interrupted text with a marker and keeps unanswered p
   ]);
   const untilRetry = resolveHistory(chat, root, empty.user.id, true);
   assert.deepEqual(untilRetry.map(item => item.id), [stopped.assistant.id, empty.user.id]);
+});
+
+test("context edges are highlighted only between included nodes and while connected", () => {
+  const edge = { id: "link", from: "source", to: "target", kind: "merge" as const };
+  assert.equal(isContextEdge(edge, new Set(["source"])), false);
+  assert.equal(isContextEdge(edge, new Set(["target"])), false);
+  assert.ok(isContextEdge(edge, new Set(["source", "target"])));
+  assert.equal(isContextEdge({ ...edge, detached: true }, new Set(["source", "target"])), false);
 });

@@ -233,7 +233,7 @@ export class Transcript extends Component {
     for (const ancestor of lineage(controller.chat, branch)) {
       if (ancestor !== controller.root) crumbs.createSpan({ text: "›", attr: { "aria-hidden": "true" } });
       if (ancestor === branch) crumbs.createEl("strong", { text: ancestor.title });
-      else actionButton(crumbs, ancestor.title, () => { void this.plugin.openChat(ancestor); }).title = ancestor.title;
+      else actionButton(crumbs, ancestor.title, () => { void this.plugin.openChat(ancestor); });
     }
     this.list.setAttribute("aria-label", branch.title);
     const actions = heading.createDiv("dendrite-page-actions");
@@ -243,8 +243,7 @@ export class Transcript extends Component {
       const parent = controller.branch(branch.parentId);
       if (parent) iconButton(actions, "corner-up-left", t("sourceMessage"), () => { void this.plugin.openChat(parent, branch.anchor); });
       if (branch.anchor.quote) {
-        const quote = this.header.createEl("blockquote", { text: branch.anchor.quote });
-        quote.title = branch.anchor.quote;
+        this.header.createEl("blockquote", { text: branch.anchor.quote });
       }
     }
     if (branch.archived) {

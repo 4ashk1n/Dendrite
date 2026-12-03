@@ -127,7 +127,7 @@ export class ChatDocuments {
     this.summary.setText(t("documentBranchSources") + " · " + sources.length);
     for (const { path, detach } of sources) {
       const name = path.split("/").at(-1) ?? path;
-      const chip = this.chips.createDiv({ cls: "dendrite-chat-document", attr: { title: path } });
+      const chip = this.chips.createDiv("dendrite-chat-document");
       chip.createSpan({ text: name, cls: "dendrite-chat-document-name" });
       iconButton(chip, "x", t("documentDetach") + " · " + name, detach).disabled = disabled;
     }

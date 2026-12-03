@@ -13,12 +13,13 @@ import { runningBadge, updateRunTime } from "./generation-ui.ts";
 import { GraphDetail } from "./graph-detail.ts";
 import { GraphComposer } from "./graph-composer.ts";
 import { GraphMinimap } from "./graph-minimap.ts";
-import { branchPalette, conversationGraph, documentTitle, draftNodeId, edgeCurve, graphBounds, graphTitleHeight, GraphViewport, headerWidth } from "./graph.ts";
+import { branchPalette, conversationGraph, documentTitle, draftNodeId, edgeCurve, graphBounds, graphTitleHeight, GraphViewport, headerWidth, isContextEdge } from "./graph.ts";
 import type { ConversationEdge, ConversationNode } from "./graph.ts";
 import { renderMessageTokens } from "./message-tokens.ts";
 import { markdownLabel, safeMarkdown } from "./markdown.ts";
 import { t } from "./i18n.ts";
 import type Dendrite from "./main.ts";
+import type { ContextOmission } from "./main.ts";
 import { iconButton, labelAction, menuButton, showActions, workspaceHeader } from "./ui.ts";
 import type { MenuAction } from "./ui.ts";
 
@@ -44,8 +45,10 @@ export class GraphView extends ItemView {
   private contextGeneration = 0;
   private contextEpoch = 0;
   private contextKey = "";
+  private contextReady = false;
   private contextSources = new Map<string, string>();
   private contextExcluded = new Map<string, string>();
+  private contextOmitted = new Map<string, ContextOmission>();
   private intersection?: IntersectionObserver;
   private inViewport = true;
   private theme?: CSSStyleDeclaration;
@@ -533,7 +536,7 @@ export class GraphView extends ItemView {
     }
     if (message?.role === "assistant" && message.status === "streaming") runningBadge(button, message);
     const tooltip = document?.path ?? (body && markdownLabel(body).slice(0, 140));
-    labelAction(button, tooltip && tooltip !== headingText ? headingText + " · " + tooltip : headingText, false);
+    labelAction(button, tooltip && tooltip !== headingText ? headingText + " · " + tooltip : headingText);
     card.addEventListener("dblclick", event => {
       if (!(event.target as HTMLElement).closest(".dendrite-graph-card-tools,.dendrite-graph-port,.dendrite-node-rename")) this.openComposer(id);
     });
@@ -799,6 +802,11 @@ export class GraphView extends ItemView {
       run: () => this.composer?.exclude(exclude, true) });
     if (this.composer && include) actions.unshift({ icon: "eye", label: t("contextIncludeNode"),
       run: () => this.composer?.exclude(include, false) });
+    const omission = this.contextOmitted.get(id);
+    if (this.contextReady && !exclude && !include) {
+      const labels = { budget: "contextReasonBudget", mode: "contextReasonMode", covered: "covered", unavailable: "contextReasonUnavailable" } as const;
+      actions.unshift({ icon: "info", label: t(omission ? labels[omission] : "contextNotIncluded"), disabled: true, run: () => {} });
+    }
     return actions;
   }
 
@@ -948,7 +956,9 @@ export class GraphView extends ItemView {
     this.contextGeneration++;
     this.contextKey = "";
     this.contextExcluded.clear();
-    if (!this.contextSources.size) return;
+    this.contextOmitted.clear();
+    if (!this.contextReady) return;
+    this.contextReady = false;
     this.contextSources.clear();
     this.raster = undefined;
     this.schedulePaint();
@@ -972,10 +982,12 @@ export class GraphView extends ItemView {
     const generation = ++this.contextGeneration;
     this.contextTimer = setTimeout(() => {
       if (!this.inViewport || this.stage.doc.hidden) { this.contextKey = ""; return; }
-      void this.plugin.preview(branch, undefined, draft).then(({ graphSources, graphExcluded, plan }) => {
+      void this.plugin.preview(branch, undefined, draft).then(({ graphSources, graphExcluded, graphOmitted, plan }) => {
         if (generation !== this.contextGeneration) return;
+        this.contextReady = true;
         this.contextSources = plan.overflow ? new Map() : graphSources;
         this.contextExcluded = graphExcluded;
+        this.contextOmitted = graphOmitted;
         this.raster = undefined;
         this.schedulePaint();
       }).catch(() => { if (generation === this.contextGeneration) this.clearContextHighlight(); });
@@ -1035,7 +1047,7 @@ export class GraphView extends ItemView {
     }
     this.paintCamera();
     const { x, y, scale } = camera;
-    this.stage.classList.toggle("has-context-selection", this.contextSources.size > 0);
+    this.stage.classList.toggle("has-context-selection", this.contextReady);
     const margin = panMargin + 32;
     const cardLimit = 72;
     this.visible = this.index?.query((-margin - x) / scale, (-margin - y) / scale,
@@ -1105,7 +1117,6 @@ export class GraphView extends ItemView {
       x: x + (node.x + node.width * (1 + dx) / 2) * scale,
       y: y + (node.y + node.height * (1 + dy) / 2) * scale,
     });
-    if (scale >= 0.34) this.paintSections(context, visible, detailed, camera, palette);
     if (scale >= 0.45) {
       context.strokeStyle = themed("--background-modifier-border", "#555");
       context.fillStyle = muted;
@@ -1136,8 +1147,8 @@ export class GraphView extends ItemView {
         const first = screen(curve.first), last = screen(curve.last), a = screen(curve.controlA), b = screen(curve.controlB);
         const { normal } = curve;
         context.strokeStyle = edge.detached ? muted : colors[edge.kind];
-        const mutedContext = this.contextSources.size && !this.contextSources.has(from.id) && !this.contextSources.has(to.id);
-        context.globalAlpha = mutedContext ? 0.25 : edge.detached ? 0.34 : 0.82;
+        const dimmed = this.contextReady && !isContextEdge(edge, this.contextSources);
+        context.globalAlpha = dimmed ? 0.19 : edge.detached ? 0.34 : 0.82;
         context.setLineDash(edge.detached ? [2, 5] : (edge.kind === "merge" && !edge.path) || edge.kind === "document" || edge.kind === "memory-context" ? [6, 4] : (edge.kind === "memory-link" || edge.kind === "document-summary") ? [2, 3] : []);
         context.beginPath();
         context.moveTo(first.x, first.y);
@@ -1166,7 +1177,7 @@ export class GraphView extends ItemView {
         cells.add(cell);
       }
       const size = id === this.selectedId || included ? 7 : 4;
-      context.globalAlpha = !included && this.contextSources.size ? 0.3 : 1;
+      context.globalAlpha = !included && this.contextReady ? 0.3 : 1;
       context.fillStyle = included ? themed("--color-green", "#59a580") : node.memory ? colors["memory-context"] : node.document ? colors.document : palette[(this.sectionColors.get(node.branch.id) ?? 0) % palette.length];
       context.beginPath();
       if (node.document) context.roundRect(center.x - size * 0.75, center.y - size, size * 1.5, size * 2, 1);
@@ -1194,46 +1205,6 @@ export class GraphView extends ItemView {
       context.stroke();
       context.lineWidth = 1;
     }
-  }
-
-  private paintSections(ctx: CanvasRenderingContext2D, visible: Map<string, ConversationNode>, detailed: Set<string>,
-    camera: Camera, colors: string[]) {
-    const cards = new Map<string, Path2D>();
-    const drawn = new Set<string>();
-    ctx.save();
-    ctx.translate(camera.x, camera.y);
-    ctx.scale(camera.scale, camera.scale);
-    ctx.lineCap = "round";
-    for (const node of visible.values()) {
-      if (!node.branch) continue;
-      const id = node.branch.id;
-      const color = colors[(this.sectionColors.get(id) ?? 0) % colors.length];
-      let outline = cards.get(id);
-      if (!outline) cards.set(id, outline = new Path2D());
-      outline.roundRect(node.x - 10, node.y - 10, node.width + 20, node.height + 20, 21);
-      for (const edge of this.links.get(node.id) ?? []) {
-        if ((edge.kind !== "message" && edge.kind !== "reply") || drawn.has(edge.id)) continue;
-        drawn.add(edge.id);
-        const fromNode = this.nodes.get(edge.from), toNode = this.nodes.get(edge.to);
-        const from = visible.get(edge.from) ?? (fromNode && this.dragPosition(fromNode));
-        const to = visible.get(edge.to) ?? (toNode && this.dragPosition(toNode));
-        if (!from || !to) continue;
-        const { first, last, controlA, controlB } = edgeCurve(from, to, detailed.has(from.id), detailed.has(to.id), camera.scale);
-        ctx.strokeStyle = color;
-        ctx.globalAlpha = edge.kind === "reply" ? 0.17 : 0.12;
-        ctx.lineWidth = edge.kind === "reply" ? 32 : 23;
-        ctx.beginPath();
-        ctx.moveTo(first.x, first.y);
-        ctx.bezierCurveTo(controlA.x, controlA.y, controlB.x, controlB.y, last.x, last.y);
-        ctx.stroke();
-      }
-    }
-    ctx.globalAlpha = 0.10;
-    for (const [id, path] of cards) {
-      ctx.fillStyle = colors[(this.sectionColors.get(id) ?? 0) % colors.length];
-      ctx.fill(path);
-    }
-    ctx.restore();
   }
 
   private center() { return { x: this.stage.clientWidth / 2, y: this.stage.clientHeight / 2 }; }

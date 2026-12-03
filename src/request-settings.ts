@@ -33,7 +33,7 @@ function modelHint(model: Model) {
   return description ? t(description) : model.description ?? t("modelDescriptionUnknown");
 }
 
-export function renderModelSettings(parent: HTMLElement, plugin: Dendrite) {
+export function renderModelSettings(parent: HTMLElement, plugin: Dendrite, signal: AbortSignal) {
   const section = parent.createDiv("dendrite-request-section dendrite-model-settings");
   section.createEl("h3", { text: t("modelSettings") });
   const models = plugin.models.length ? plugin.models : [{ id: plugin.provider.id === "mock" ? "mock" : "", label: plugin.providerName() }];
@@ -43,7 +43,8 @@ export function renderModelSettings(parent: HTMLElement, plugin: Dendrite) {
   const blocked = () => plugin.providerBusy || !!plugin.connection;
   const commit = () => plugin.setModelOptions(current.id, effort, permission);
   const picker = section.createDiv("dendrite-model-picker");
-  const model = menuButton(picker, "zap", modelName(current), () => models.map(item => ({
+  const row = picker.createDiv("dendrite-model-picker-row");
+  const model = menuButton(row, undefined, modelName(current), () => models.map(item => ({
     icon: item.id === "codex-default" ? "settings-2" : "cpu", label: modelName(item),
     description: modelHint(item), checked: item.id === current.id, disabled: blocked(),
     run: () => {
@@ -52,12 +53,13 @@ export function renderModelSettings(parent: HTMLElement, plugin: Dendrite) {
       commit();
       update();
     },
-  })), { text: true, cls: "dendrite-select dendrite-model-select" });
+  })), { text: true, cls: "dendrite-select dendrite-model-select", signal });
   const modelLabel = model.querySelector<HTMLElement>(".dendrite-action-text")!;
   modelLabel.empty();
   const modelText = modelLabel.createSpan("dendrite-selected-model");
-  const effortText = modelLabel.createSpan("dendrite-selected-effort");
-  const track = picker.createDiv("dendrite-reasoning-track");
+  const effortField = row.createDiv("dendrite-reasoning-field");
+  const effortText = effortField.createSpan("dendrite-selected-effort");
+  const track = effortField.createDiv("dendrite-reasoning-track");
   const reasoning = track.createEl("input", { attr: { type: "range", min: 0, step: 1, "aria-label": t("reasoningLevel") } });
   const ticks = track.createDiv({ cls: "dendrite-reasoning-ticks", attr: { "aria-hidden": "true" } });
   const hint = picker.createEl("small", { cls: "dendrite-model-description" });
@@ -75,7 +77,7 @@ export function renderModelSettings(parent: HTMLElement, plugin: Dendrite) {
     modelText.setText(modelName(current));
     model.disabled = models.length < 2 || blocked();
     levels = [undefined, ...effortLevels.filter(level => current.efforts?.includes(level))];
-    track.hidden = levels.length <= 1;
+    effortField.hidden = levels.length <= 1;
     reasoning.disabled = blocked() || levels.length <= 1;
     reasoning.max = String(Math.max(1, levels.length - 1));
     ticks.empty();
@@ -99,7 +101,7 @@ export function renderModelSettings(parent: HTMLElement, plugin: Dendrite) {
     const choose = menuButton(field, "shield", t("permissionMode"), () => options.map(([id, key, icon]) => ({
       icon, label: t(key), checked: permission === id, disabled: blocked(),
       run: () => { permission = id; commit(); updatePermission(); },
-    })), { text: true, cls: "dendrite-select" });
+    })), { text: true, cls: "dendrite-select", signal });
     field.createEl("small", { text: t("permissionHint") });
     const updatePermission = () => {
       const key = options.find(([id]) => id === permission)?.[1] ?? "permissionWrite";
