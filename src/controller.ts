@@ -108,7 +108,7 @@ export class ChatController {
 
   setMemoryPosition(id: string, position: Point) {
     if (this.disposed) return;
-    (this.chat.ui.messageNodes ??= {})[id] = position;
+    (this.chat.ui.memoryNodes ??= {})[id] = position;
     this.graphChanged();
   }
 

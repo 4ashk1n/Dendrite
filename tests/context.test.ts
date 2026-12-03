@@ -274,3 +274,25 @@ test("the graph distinguishes note provenance, wiki links and context attachment
   assert.ok(!conversationGraph(chat, false, [project, entry]).edges.some(edge => edge.kind === "memory-context"));
   await controller.dispose();
 });
+
+test("existing vaults reopen with saved positions for both messages and Markdown memory nodes", async () => {
+  const { chat, root, later, fork } = fixture();
+  const memory = { ...newMemory("entry", "Legacy note"), path: "Memory/Legacy.md",
+    sources: [{ branchId: fork.id, messageId: later.assistant.id }] };
+  const notePosition = { x: -500, y: 240 };
+  const messagePosition = { x: 160, y: 300 };
+  chat.ui.messageNodes = { [later.user.id]: messagePosition, [memory.id]: notePosition };
+  const stored = JSON.stringify(chat);
+  const parsed = parseChat(stored);
+  assert.deepEqual(parsed.ui.messageNodes, { [later.user.id]: messagePosition });
+  assert.deepEqual(parsed.ui.memoryNodes, { [memory.id]: notePosition });
+  assert.deepEqual(parsed.branches, JSON.parse(stored).branches);
+  assert.equal(parsed.conversation.rootBranchId, root.id);
+  const controller = new ChatController(parsed, { save: async () => {} });
+  const newPosition = { x: -640, y: 285 };
+  controller.setMemoryPosition(memory.id, newPosition);
+  const reloaded = parseChat(JSON.stringify(controller.chat));
+  const card = conversationGraph(reloaded, false, [memory]).nodes.find(node => node.memory?.id === memory.id);
+  assert.deepEqual({ x: card?.x, y: card?.y }, newPosition);
+  await controller.dispose();
+});

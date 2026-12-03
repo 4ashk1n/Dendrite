@@ -63,6 +63,7 @@ export type Chat = {
     scroll: Record<string, Scroll>;
     nodes: Record<string, NodeLayout>;
     messageNodes?: Record<string, Point>;
+    memoryNodes?: Record<string, Point>;
     hideRootOnGraph?: boolean;
     documents?: ContextDocument[];
     camera?: Camera;
@@ -269,7 +270,7 @@ export function parseChat(raw: string): Chat {
     for (const id of path) resolved.add(id);
   }
 
-  const { activation, scroll, nodes, messageNodes, hideRootOnGraph, documents, camera } = result.ui;
+  const { activation, scroll, nodes, messageNodes, memoryNodes, hideRootOnGraph, documents, camera } = result.ui;
   if (!activation.length || new Set(activation).size !== activation.length
     || activation.some(id => !byId.has(id))) throw new Error("Invalid activation");
   for (const [id, value] of Object.entries(scroll)) {
@@ -313,11 +314,18 @@ export function parseChat(raw: string): Chat {
       || new Set(links).size !== links.length || links.some(id => !documentIds.has(id)))) throw new Error("Invalid document links");
   }
   if (hideRootOnGraph !== undefined && typeof hideRootOnGraph !== "boolean") throw new Error("Invalid visibility");
-  if (messageNodes !== undefined) {
-    if (!object(messageNodes)) throw new Error("Invalid message layout");
+  for (const layout of [messageNodes, memoryNodes]) {
+    if (layout === undefined) continue;
+    if (!object(layout) || Object.entries(layout).some(([id, point]) =>
+      !isId(id) || !coordinate(point?.x) || !coordinate(point?.y))) throw new Error("Invalid node positions");
+  }
+  if (messageNodes) {
+    // Older builds saved note positions alongside message positions. Note IDs come from Markdown and may be absent here.
     const messageIds = new Set(result.branches.flatMap(branch => branch.turns.flatMap(turn => [turn.user.id, turn.assistant.id])));
     for (const [id, point] of Object.entries(messageNodes)) {
-      if (!messageIds.has(id) || !coordinate(point?.x) || !coordinate(point?.y)) throw new Error("Invalid message layout");
+      if (messageIds.has(id)) continue;
+      (result.ui.memoryNodes ??= {})[id] ??= point;
+      delete messageNodes[id];
     }
   }
   if (camera !== undefined && (!coordinate(camera?.x) || !coordinate(camera?.y)

@@ -170,7 +170,7 @@ export default class Dendrite extends Plugin {
       this.storageFailed = true;
     }
     this.notify();
-    if (!this.controller) return;
+    if (this.unloaded) return;
     const preferred = this.app.loadLocalStorage("dendrite-provider");
     if (preferred === "chatgpt") {
       this.using = this.live;

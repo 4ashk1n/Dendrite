@@ -240,7 +240,7 @@ export function conversationGraph(chat: Chat, showArchived = false, memory: Memo
   for (const { note, y } of notesByOrigin) {
     const id = "memory-" + note.id;
     const height = graphTitleHeight(note.title, measure);
-    const saved = chat.ui.messageNodes?.[note.id];
+    const saved = chat.ui.memoryNodes?.[note.id];
     const position = saved ?? { x: left, y: Math.max(Math.round(y / 110) * 110, nextNoteY) };
     if (!saved) nextNoteY = position.y + height + 24;
     nodes.push({ id, ...position, width: headerWidth, height,
