@@ -11,9 +11,9 @@ export type MenuAction = {
   checked?: boolean;
 };
 
-export function labelAction(element: HTMLElement, label: string) {
+export function labelAction(element: HTMLElement, label: string, tooltip = !element.textContent?.trim()) {
   element.setAttribute("aria-label", label);
-  setTooltip(element, label);
+  if (tooltip) setTooltip(element, label);
 }
 
 export function iconButton(parent: HTMLElement, icon: string, label: string, run: (event: MouseEvent) => void,
@@ -22,7 +22,7 @@ export function iconButton(parent: HTMLElement, icon: string, label: string, run
   const mark = button.createSpan({ cls: "dendrite-icon", attr: { "aria-hidden": "true" } });
   setIcon(mark, icon);
   if (options.text) button.createSpan({ text: label, cls: "dendrite-action-text" });
-  labelAction(button, label);
+  labelAction(button, label, !options.text);
   button.addEventListener("click", run);
   return button;
 }

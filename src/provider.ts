@@ -25,7 +25,7 @@ export type Request = {
   purpose?: Exclude<UsagePurpose, "chat">;
   messages: { role: "user" | "assistant"; content: string }[];
 };
-export type Model = { id: string; label: string; efforts?: Effort[] };
+export type Model = { id: string; label: string; description?: string; efforts?: Effort[] };
 export type StreamEvent =
   | { type: "delta"; text: string }
   | { type: "usage"; usage: Usage }

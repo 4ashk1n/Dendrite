@@ -101,6 +101,7 @@ export class ContextInspector extends Modal {
   private pins!: HTMLElement;
   private status!: HTMLElement;
   private closed = false;
+  private finishInspection?: () => void;
 
   constructor(private readonly plugin: Dendrite, private readonly branch: Branch,
     private readonly draft?: { get: () => DraftPreview; save: (settings: ContextSettings) => void }) { super(plugin.app); }
@@ -163,10 +164,11 @@ export class ContextInspector extends Modal {
       if (this.setSettings(next)) this.close();
     }, { text: true, cls: "dendrite-primary" });
     this.renderPins();
+    this.finishInspection = this.plugin.inspectContext(this.branch, this.draft?.get);
     void this.refresh();
   }
 
-  onClose() { this.closed = true; this.version++; this.contentEl.empty(); }
+  onClose() { this.closed = true; this.version++; this.finishInspection?.(); this.contentEl.empty(); }
 
   pickNote() {
     if (!this.closed) this.plugin.showModal(new PinPicker(this.plugin, pin => {

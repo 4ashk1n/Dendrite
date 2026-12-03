@@ -92,6 +92,7 @@ export default class Dendrite extends Plugin {
   private auxiliary?: AbortController;
   private auxiliaryDone?: Promise<void>;
   private readonly modals = new Set<Modal>();
+  contextInspection?: { branch: Branch; draft?: () => DraftPreview };
   private usage?: { dock: HTMLElement; bar: HTMLElement; component: UsageBar };
 
   get provider(): Provider { return this.using ?? (this.liveSelected ? this.live : this.mock); }
@@ -269,6 +270,16 @@ export default class Dendrite extends Plugin {
     const pending = Promise.all([vault[shutdown], this.controller?.dispose(), this.auxiliaryDone, this.memory?.whenIdle(), authDone])
       .then(() => { if (vault[shutdown] === pending) delete vault[shutdown]; });
     vault[shutdown] = pending;
+  }
+
+  inspectContext(branch: Branch, draft?: () => DraftPreview) {
+    const inspection = this.contextInspection = { branch, draft };
+    this.notify();
+    return () => {
+      if (this.contextInspection !== inspection) return;
+      this.contextInspection = undefined;
+      this.notify();
+    };
   }
 
   showModal(modal: Modal) {
@@ -549,8 +560,9 @@ export default class Dendrite extends Plugin {
   private contextState(branch: Branch, retry?: Turn, draft?: DraftPreview) {
     const chat = this.controller!.chat;
     const prompt = (draft?.prompt ?? retry?.user.content ?? branch.draft).trim();
-    const history = resolveHistory(chat, branch, draft?.fork);
     const settings = draft?.settings ?? branch.context ?? defaultContext;
+    const history = resolveHistory(chat, branch, draft?.fork ?? retry?.user.id, settings.mode === "full")
+      .filter(item => item.id !== retry?.user.id);
     const projectId = chat.conversation.projectId;
     const provider = this.provider.id;
     const model = provider === "mock" ? "mock" : this.model;

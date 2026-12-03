@@ -365,3 +365,19 @@ test("the graph draft can resolve the same history as a future fork without crea
   const fork = forkBranch(chat, root, assistant.id, { start: 0, end: 0 });
   assert.deepEqual(resolveHistory(chat, fork), before);
 });
+
+test("full context retains interrupted text with a marker and keeps unanswered prompts", () => {
+  const chat = newChat();
+  const root = chat.branches[0];
+  const stopped = addTurn(root, "question", "partial answer");
+  stopped.assistant.status = "error";
+  const empty = addTurn(root, "retryable question", "");
+  empty.assistant.status = "cancelled";
+  assert.deepEqual(resolveHistory(chat, root), []);
+  const full = resolveHistory(chat, root, undefined, true);
+  assert.deepEqual(full.map(item => item.messages.map(message => message.content)), [
+    ["question", "partial answer\n\n[Incomplete assistant reply]"], ["retryable question"],
+  ]);
+  const untilRetry = resolveHistory(chat, root, empty.user.id, true);
+  assert.deepEqual(untilRetry.map(item => item.id), [stopped.assistant.id, empty.user.id]);
+});

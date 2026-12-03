@@ -148,7 +148,8 @@ export class CodexProvider implements Provider {
       const label = typeof item.displayName === "string" ? item.displayName : item.model;
       const efforts = Array.isArray(item.supportedReasoningEfforts)
         ? item.supportedReasoningEfforts.map(value => record(value).reasoningEffort).filter(isEffort) : [];
-      return [{ id: item.model, label, efforts }];
+      const description = typeof item.description === "string" ? item.description.trim().slice(0, 240) : undefined;
+      return [{ id: item.model, label, description, efforts }];
     })];
   }
 

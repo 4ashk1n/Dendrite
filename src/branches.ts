@@ -80,7 +80,7 @@ export type HistoryItem = {
 type HistoryPath = { branch: Branch; anchor?: string };
 type HistoryTask = HistoryItem | HistoryPath;
 
-function historyPath(chat: Chat, target: HistoryPath, branches: Map<string, Branch>): HistoryTask[] {
+function historyPath(chat: Chat, target: HistoryPath, branches: Map<string, Branch>, includeIncomplete: boolean): HistoryTask[] {
   const { branch } = target;
   const lineagePath = lineage(chat, branch);
   let boundary = lineagePath.length - 1;
@@ -117,11 +117,15 @@ function historyPath(chat: Chat, target: HistoryPath, branches: Map<string, Bran
           messages: [{ id: turn.user.id, role: "user", content: turn.user.content }] });
         break;
       }
-      if (turn.assistant.id === cutoff || turn.assistant.status === "complete") {
-        history.push({ id: turn.assistant.id, branchId: ancestor.id, kind: "history", messages: [
-          { id: turn.user.id, role: "user", content: turn.user.content },
-          { id: turn.assistant.id, role: "assistant", content: turn.assistant.content },
-        ] });
+      const complete = turn.assistant.status === "complete";
+      const stopped = includeIncomplete && turn.assistant.status !== "streaming";
+      if (turn.assistant.id === cutoff || complete || stopped) {
+        const messages: HistoryItem["messages"] = [{ id: turn.user.id, role: "user", content: turn.user.content }];
+        if (complete || (!includeIncomplete && turn.assistant.id === cutoff) || turn.assistant.content.trim()) messages.push({
+          id: turn.assistant.id, role: "assistant",
+          content: turn.assistant.content + (!complete && includeIncomplete ? "\n\n[Incomplete assistant reply]" : ""),
+        });
+        history.push({ id: turn.assistant.id, branchId: ancestor.id, kind: "history", messages });
       }
       if (turn.assistant.id === cutoff) break;
     }
@@ -129,7 +133,7 @@ function historyPath(chat: Chat, target: HistoryPath, branches: Map<string, Bran
   return history;
 }
 
-export function resolveHistory(chat: Chat, branch: Branch, anchor?: string): HistoryItem[] {
+export function resolveHistory(chat: Chat, branch: Branch, anchor?: string, includeIncomplete = false): HistoryItem[] {
   const branches = new Map(chat.branches.map(item => [item.id, item]));
   const tasks: HistoryTask[] = [{ branch, anchor }];
   const visited = new Set<string>();
@@ -142,7 +146,7 @@ export function resolveHistory(chat: Chat, branch: Branch, anchor?: string): His
       const key = item.branch.id + ":" + (item.anchor ?? "");
       if (visited.has(key)) continue;
       visited.add(key);
-      const next = historyPath(chat, item, branches);
+      const next = historyPath(chat, item, branches, includeIncomplete);
       for (let index = next.length - 1; index >= 0; index--) tasks.push(next[index]);
     } else if (item.kind === "merge") {
       const merge = branches.get(item.branchId)?.merges.find(candidate => candidate.id === item.id);

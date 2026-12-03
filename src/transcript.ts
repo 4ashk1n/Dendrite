@@ -11,6 +11,7 @@ import { safeMarkdown } from "./markdown.ts";
 import { ContextInspector } from "./context-view.ts";
 import { renderMessageTokens } from "./message-tokens.ts";
 import { RewriteDialog } from "./rewrite-view.ts";
+import { modelName as displayModelName } from "./request-settings.ts";
 import { iconButton, labelAction, menuButton } from "./ui.ts";
 import type { MenuAction } from "./ui.ts";
 
@@ -183,7 +184,8 @@ export class Transcript extends Component {
     }
     this.tools.disabled = branch.archived;
     this.rewrite.disabled = branch.archived || !branch.draft.trim();
-    const modelName = this.plugin.provider.id === "mock" ? "Mock" : this.plugin.models.find(item => item.id === this.plugin.model)?.label ?? this.plugin.providerName();
+    const selectedModel = this.plugin.models.find(item => item.id === this.plugin.model);
+    const modelName = selectedModel ? displayModelName(selectedModel) : this.plugin.providerName();
     const caption = this.model.querySelector(".dendrite-action-text");
     if (caption?.textContent !== modelName) {
       caption?.setText(modelName);

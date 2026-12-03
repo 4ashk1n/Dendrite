@@ -18,7 +18,6 @@ export class GraphComposer {
   private readonly preview: HTMLElement;
   private readonly mark: HTMLElement;
   private readonly status: HTMLElement;
-  private readonly contextCount: HTMLElement;
   private readonly provider: HTMLButtonElement;
   private readonly lifetime = new AbortController();
   private readonly attachments?: ChatDocuments;
@@ -41,8 +40,6 @@ export class GraphComposer {
     this.preview = this.element.createDiv("dendrite-node-composer-preview");
     this.preview.hidden = true;
     this.status = this.element.createEl("small", { attr: { role: "status" }, cls: "dendrite-node-composer-status" });
-    this.contextCount = this.element.createEl("small", { cls: "dendrite-node-context-count" });
-    this.contextCount.hidden = true;
     const form = this.element.createEl("form");
     this.input = form.createEl("textarea", { attr: { rows: "2", placeholder: t("draft"), "aria-label": t("draft") } });
     const actions = form.createDiv("dendrite-node-composer-actions");
@@ -93,10 +90,6 @@ export class GraphComposer {
   get draftPreview() {
     const settings = this.forks ? this.override ?? { ...(this.branch.context ?? defaultContext), pins: [], excluded: [] } : this.branch.context;
     return { prompt: this.input.value, ...(this.forks ? { fork: this.node.message?.id } : {}), settings };
-  }
-  showContext(count: number) {
-    this.contextCount.hidden = !count;
-    if (count) this.contextCount.setText(t("contextHighlight") + " · " + count);
   }
   exclude(id: string, value: boolean) {
     const settings = this.draftPreview.settings ?? defaultContext;
