@@ -990,3 +990,74 @@
 .dendrite-summary-offer { display: grid; gap: 8px; }
 .dendrite-summary-offer button { justify-self: start; }
 .edge-document-summary { --edge-color: var(--text-muted); }
+
+/* Shared request settings */
+.dendrite-inspector-modal .modal-content { display: grid; gap: 12px; padding-block-end: 4px; }
+.dendrite-request-section {
+  display: grid; gap: 12px; padding: 16px;
+  background: var(--background-secondary);
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 14px;
+}
+.dendrite-request-section h3 { margin: 0; font-size: 15px; font-weight: 650; }
+.dendrite-request-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 170px), 1fr)); gap: 12px; }
+.dendrite-request-field { display: grid; align-content: start; gap: 5px; min-width: 0; }
+.dendrite-request-field > span { font-size: 13px; font-weight: 550; }
+.dendrite-request-field small, .dendrite-request-footer small { color: var(--text-muted); }
+.dendrite-inspector-modal .dendrite-select {
+  justify-content: flex-start; width: 100%; min-width: 0; text-align: start;
+  background: var(--background-primary); border: 1px solid var(--background-modifier-border);
+  border-radius: 8px; min-height: 36px;
+}
+.dendrite-inspector-modal .dendrite-select::after {
+  content: ""; flex: none; margin-inline-start: auto; margin-inline-end: 4px;
+  width: 6px; height: 6px; border: solid var(--text-muted); border-width: 0 1.5px 1.5px 0;
+  transform: translateY(-2px) rotate(45deg);
+}
+.dendrite-inspector-modal .dendrite-select[aria-expanded="true"]::after { transform: translateY(1px) rotate(225deg); }
+.dendrite-token-line > label { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.dendrite-token-line input, .dendrite-request-section details input[type="number"] {
+  width: 9ch; text-align: end; font-variant-numeric: tabular-nums;
+}
+.dendrite-token-field input[type="range"] { width: 100%; margin: 6px 0 0; }
+.dendrite-token-marks {
+  position: relative; min-height: 17px; margin-inline: 7px;
+  color: var(--text-muted); font-size: 10px; font-variant-numeric: tabular-nums;
+}
+.dendrite-token-marks span { position: absolute; transform: translateX(-50%); text-align: center; }
+.dendrite-token-marks span::before { content: ""; display: block; margin: 0 auto 2px; height: 3px; width: 1px; background: var(--background-modifier-border-hover); }
+.dendrite-request-footer { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.dendrite-request-section .dendrite-advanced > label { display: flex; justify-content: space-between; padding: 8px 0; align-items: center; gap: 8px; }
+
+/* Active controls use one focus treatment and avoid persistent effects on canvas cards. */
+.dendrite :is(.dendrite-composer, .dendrite-node-composer) textarea {
+  outline: none; box-shadow: none;
+}
+.dendrite :is(.dendrite-composer, .dendrite-node-composer) textarea:focus-visible {
+  outline: none; box-shadow: none; border-color: transparent;
+}
+.dendrite :is(.dendrite-composer, .dendrite-node-composer):focus-within {
+  outline: 1px solid color-mix(in srgb, var(--text-muted) 40%, transparent);
+  outline-offset: 1px;
+}
+.dendrite button.dendrite-graph-node { box-shadow: none; }
+.dendrite .is-in-context > button.dendrite-graph-node {
+  outline: 2px solid var(--color-green); outline-offset: 1px;
+}
+.dendrite-node-context-count { color: var(--text-muted); font-size: 12px; }
+.menu:has(.dendrite-menu-title) {
+  border-radius: 12px; padding: 5px; max-inline-size: min(380px, calc(100vw - 24px));
+}
+.menu-item:has(.dendrite-menu-title) { border-radius: 7px; gap: 10px; }
+.menu-item:has(.dendrite-menu-title) .dendrite-menu-title > span { font-size: 13px; }
+.menu-item:has(.dendrite-menu-title) .dendrite-menu-title small { max-inline-size: 280px; }
+@media (prefers-reduced-motion: no-preference) {
+  .dendrite-node-composer, .dendrite-inspector-modal .modal-content {
+    animation: dendrite-appear 125ms ease-out both;
+  }
+  .dendrite-inspector-modal .dendrite-select { transition: background-color 110ms ease, border-color 110ms ease; }
+}
+@keyframes dendrite-appear {
+  from { opacity: .7; }
+  to { opacity: 1; }
+}

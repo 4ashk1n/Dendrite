@@ -75,8 +75,7 @@ export function workspaceHeader(parent: HTMLElement, plugin: Dendrite, selected:
     if (id === selected) button.setAttribute("aria-current", "page");
   }
   const actions = header.createDiv("dendrite-workspace-actions");
-  const space = plugin.spaces.find(item => item.id === plugin.activeSpace);
-  menuButton(actions, "folders", space?.name ?? t("defaultDendriteSpace"), () => [
+  menuButton(actions, "folders", plugin.projectName, () => [
     { icon: "folder", label: t("defaultDendriteSpace"), checked: !plugin.activeSpace,
       run: () => { void plugin.switchSpace(undefined, selected); } },
     ...plugin.spaces.map(item => ({ icon: "folder", label: item.name, checked: item.id === plugin.activeSpace,

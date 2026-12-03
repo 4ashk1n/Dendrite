@@ -86,7 +86,7 @@ export function buildContext(input: {
   const quote = settings.mode !== "minimal" && input.quote?.quote
     ? part("quote", "quote", [reference("quote", input.quote.messageId, input.quote.quote)], true) : undefined;
   const excluded = new Set(settings.excluded);
-  const allowance = settings.mode === "linked" ? Math.min(4096, settings.budget - settings.reserve) : settings.budget - settings.reserve;
+  const allowance = settings.budget === 0 ? Infinity : settings.budget - settings.reserve;
   let tokens = instruction.tokens + question.tokens + (quote?.tokens ?? 0);
   const overflow = tokens > allowance;
   for (const item of [instruction, question, quote]) if (item) item.reason = "included";
@@ -105,10 +105,11 @@ export function buildContext(input: {
     return true;
   }
 
-  const linked = settings.mode === "linked";
-  const pathEnabled = settings.mode === "smart" || settings.mode === "full" || linked;
+  const smart = settings.mode === "smart" || settings.mode === "linked";
+  const pathEnabled = smart || settings.mode === "full";
   const explicitEnabled = pathEnabled || settings.mode === "manual";
-  const eligibleHistory = linked ? history.filter(item => item.kind === "history").slice(-3) : history;
+  const latest = smart ? new Set(history.filter(item => item.kind === "history").slice(-3)) : undefined;
+  const eligibleHistory = latest ? history.filter(item => item.kind === "merge" || latest.has(item)) : history;
   const path = eligibleHistory.map(item => part(item.id, item.kind, item.messages.map(({ role, content }) => ({ role, content })), false, item.branchId));
   const sources = [...input.sources ?? []].sort((a, b) => priorities[a.kind] - priorities[b.kind]);
   const pins: ContextPart[] = [];
@@ -117,7 +118,7 @@ export function buildContext(input: {
   const room = Math.max(0, allowance - tokens);
   const historyTokens = pathEnabled ? path.filter(item => !excluded.has(item.id)).reduce((sum, item) => sum + item.tokens, 0) : 0;
   let documentRoom = room - Math.min(historyTokens, Math.floor(room * 0.35));
-  const passage = (source: ContextSource) => source.kind === "document" || linked && source.kind === "pin";
+  const passage = (source: ContextSource) => source.kind === "document" || smart && source.kind === "pin";
   const remainingPassages = new Set(sources.filter(source =>
     explicitEnabled && passage(source) && source.text && !excluded.has(source.id)).map(source => source.id));
   for (const source of sources) {
@@ -127,7 +128,7 @@ export function buildContext(input: {
       : part(source.id, source.kind, source.text ? [reference(source.kind, source.label, source.text)] : [], false, source.label);
     if (hasPassageSlot) remainingPassages.delete(source.id);
     const explicit = source.kind === "pin" || source.kind === "document";
-    const eligible = explicit ? explicitEnabled : settings.mode === "smart" || linked && source.kind === "global";
+    const eligible = explicit ? explicitEnabled : smart;
     (explicit ? pins : memory).push(optional);
     if (!eligible) continue;
     if (excluded.has(source.id)) optional.reason = "disabled";
@@ -143,7 +144,7 @@ export function buildContext(input: {
 
   const summaryPart = summary && part("summary", "summary", [reference("summary", summary.ids.join(", "), summary.text)]);
   let summarized = new Set<string>();
-  if (summaryPart && summary && settings.mode === "smart") {
+  if (summaryPart && summary && smart) {
     if (!summaryIsCurrent(summary, history)) summaryPart.reason = "stale";
     else if (include(summaryPart)) summarized = new Set(summary.ids);
   }
@@ -161,7 +162,7 @@ export function buildContext(input: {
     }
   }
   for (const item of memory) {
-    if (item.reason === "mode" && (settings.mode === "smart" || linked && item.kind === "global")) include(item);
+    if (item.reason === "mode" && smart) include(item);
   }
 
   const parts = [instruction, ...(quote ? [quote] : []), ...pins, ...(summaryPart ? [summaryPart] : []),

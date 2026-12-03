@@ -232,20 +232,27 @@ test("an explicitly requested explanation can be saved and tagged even without a
   assert.equal(replyMemory(prompt, answer, catalog, true)?.body, answer);
 });
 
-test("linked mode budgets explicitly attached notes and keeps project retrieval out", () => {
+test("the former linked mode uses the smart policy and honors an unlimited budget", () => {
   const { fork, history } = fixture();
-  const plan = buildContext({ settings: { ...defaultContext, mode: "linked" }, quote: fork.anchor,
-    prompt: "Question", history, sources: [
-      { id: "pin", kind: "pin", label: "Explicit.md", text: "Selected knowledge. ".repeat(2000) },
-      { id: "global", kind: "global", label: "Global.md", text: "Global preference" },
-      { id: "project", kind: "project", label: "Project.md", text: "Unlinked knowledge" },
-    ] });
-  assert.equal(plan.allowance, 4096);
-  assert.ok(plan.tokens <= plan.allowance);
-  assert.equal(plan.parts.find(item => item.id === "pin")?.excerpted, true);
-  assert.match(JSON.stringify(plan.messages), /Selected knowledge/u);
-  assert.doesNotMatch(JSON.stringify(plan.messages), /Unlinked knowledge|approved takeaway/u);
-  assert.ok(plan.messages.some(message => message.content === "current branch reply"));
+  const sources: ContextSource[] = [
+    { id: "pin", kind: "pin", label: "Explicit.md", text: "Selected knowledge. ".repeat(2000) },
+    { id: "global", kind: "global", label: "Global.md", text: "Global preference" },
+    { id: "project", kind: "project", label: "Project.md", text: "Matched project knowledge" },
+  ];
+  const plan = (mode: ContextMode, budget = 8192) => buildContext({
+    settings: { ...defaultContext, mode, budget }, quote: fork.anchor, prompt: "Question", history, sources,
+  });
+  const linked = plan("linked");
+  assert.deepEqual(linked.messages, plan("smart").messages);
+  assert.equal(linked.allowance, 7168);
+  assert.ok(linked.tokens <= linked.allowance);
+  assert.equal(linked.parts.find(item => item.id === "pin")?.excerpted, true);
+  assert.match(JSON.stringify(linked.messages), /Selected knowledge/u);
+  assert.ok(linked.messages.some(message => message.content === "current branch reply"));
+  const unlimited = plan("smart", 0);
+  assert.equal(unlimited.allowance, Infinity);
+  assert.equal(unlimited.parts.find(item => item.id === "pin")?.excerpted, undefined);
+  assert.ok(validContext({ ...defaultContext, budget: 0 }));
 });
 
 test("the graph distinguishes note provenance, wiki links and context attachment", async () => {

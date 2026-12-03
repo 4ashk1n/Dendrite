@@ -1,11 +1,18 @@
 import { getLanguage } from "obsidian";
 
 const en = {
+  requestSettings: "Request settings",
+  modelCoding: "Suited to coding and working with repositories",
+  modelFast: "Lightweight for quick edits and everyday questions",
+  modelAnalysis: "For multi-step analysis, research and complex problems",
+  modelGeneral: "General-purpose model for writing and analysis",
+  contextBudgetHint: "Drag to snap to a preset, or type an exact number. 0 removes Dendrite’s limit.",
+  unlimitedBudget: "Unlimited",
+  contextHighlight: "Included in context",
+  contextIncludeNode: "Include in context",
+  contextExcludeNode: "Exclude from this request",
   authCallbackInvalid: "Invalid sign-in response.",
   authCallbackReturn: "Return to Dendrite.",
-  uiLanguage: "Interface language",
-  uiLanguageAutomatic: "Follow Obsidian",
-  uiLanguageHint: "Applies to Dendrite after restarting Obsidian.",
   contextExtraModes: "More modes",
   fileSummary: "Create Markdown summary",
   fileSummaryOffer: "Save a short Markdown summary and use it as context for future requests.",
@@ -122,8 +129,6 @@ const en = {
   graphDetailsEmpty: "No messages yet.",
   graphOpenChat: "Open in chat",
   runElapsed: "Elapsed time",
-  contextOverview: "What the model will see",
-  contextOverviewHint: "Check what goes with your message. Open a card to review or exclude individual items.",
   contextGroupChat: "Conversation",
   contextGroupChatHint: "Previous turns, connected branches and summaries.",
   contextGroupSources: "Notes and files",
@@ -204,7 +209,6 @@ const en = {
   memoryBody: "Markdown text",
   memoryAliases: "Aliases, one per line",
   memoryLinks: "Related concepts",
-  approvedFolders: "Approved vault folders, one per line",
   memoryEdit: "Edit entry",
   memoryOpen: "Open Markdown note",
   memoryImport: "Import Markdown",
@@ -267,7 +271,7 @@ const en = {
   sendInspected: "Send this request",
   previewChanged: "The draft or context settings changed. Refresh the request preview.",
   contextFailed: "Could not prepare the context. Check settings and notes, then refresh.",
-  contextInvalid: "Enter valid folders and a budget above the reply reserve.",
+  contextInvalid: "Enter a valid token budget and a smaller reply reserve.",
   contextOverflow: "Required context exceeds the budget. Shorten the prompt or increase the budget in the inspector.",
   instructions: "Instructions",
   prompt: "Current prompt",
@@ -381,14 +385,14 @@ const en = {
   graphEmpty: "Send a message or create a branch to extend the graph.",
   advancedContext: "Advanced settings",
   fullHint: "Branch history and pinned notes.",
-  smartHint: "Relevant history, summary, memory, and approved notes.",
+  smartHint: "Recent conversation, linked sources and relevant project memory.",
   minimalHint: "Only the instructions and your question.",
   isolatedHint: "Only your question and the source quote.",
   linked: "Linked context",
   linkedHint: "Use attached sources, global preferences and up to three recent turns within a small automatic budget.",
-  defaultDendriteSpace: "Main space",
-  newDendriteSpace: "New Dendrite space",
-  dendriteSpaceBusy: "Finish or stop the current request before switching spaces.",
+  defaultDendriteSpace: "Main project",
+  newDendriteSpace: "New project",
+  dendriteSpaceBusy: "Finish or stop the current request before switching projects.",
   graphMarkdownPick: "Link a Markdown note from the vault",
   graphMemoryNotes: "Memory notes",
   graphMemoryHint: "Show project notes, their origins and wiki-links.",
@@ -417,7 +421,7 @@ const en = {
   untaggedMemory: "Untagged",
   memoryNoEntries: "Add a note or let Codex save a useful explanation here.",
   memoryGlobalHint: "Keep preferences that can inform Smart context.",
-  memoryProjectHint: "Choose a project, organize entries by tag, and find explanations saved from chat.",
+  memoryProjectHint: "Manage the current project’s tags and explanations saved from chat.",
   memoryKnowledgeHint: "Organize concepts and link related ideas.",
   memoryKnownHint: "Concepts you have marked as understood.",
   memoryLearningHint: "Concepts you are working through in learning branches.",
@@ -439,11 +443,18 @@ const en = {
 type Key = keyof typeof en;
 
 const ru: Record<Key, string> = {
+  requestSettings: "Настройки запроса",
+  modelCoding: "Для написания кода и работы с репозиториями",
+  modelFast: "Лёгкая модель для быстрых правок и повседневных вопросов",
+  modelAnalysis: "Для многошагового анализа, научных задач и сложных вопросов",
+  modelGeneral: "Универсальная модель для работы с текстом и анализа",
+  contextBudgetHint: "Перетащите бегунок или введите точное число. 0 снимает лимит Dendrite.",
+  unlimitedBudget: "Без лимита",
+  contextHighlight: "Включено в контекст",
+  contextIncludeNode: "Включить в контекст",
+  contextExcludeNode: "Исключить из контекста",
   authCallbackInvalid: "Недействительный ответ при входе.",
   authCallbackReturn: "Вернитесь в Dendrite.",
-  uiLanguage: "Язык интерфейса",
-  uiLanguageAutomatic: "Как в Obsidian",
-  uiLanguageHint: "Язык Dendrite изменится после перезапуска Obsidian.",
   contextExtraModes: "Другие режимы",
   fileSummary: "Создать Markdown-конспект",
   fileSummaryOffer: "Сохраните краткий конспект в Markdown и используйте его в следующих запросах.",
@@ -560,8 +571,6 @@ const ru: Record<Key, string> = {
   graphDetailsEmpty: "Здесь пока нет сообщений.",
   graphOpenChat: "Открыть в чате",
   runElapsed: "Время выполнения",
-  contextOverview: "Что увидит модель",
-  contextOverviewHint: "Проверьте, что отправится вместе с вашим сообщением. Раскройте карточку, чтобы посмотреть или исключить отдельные элементы.",
   contextGroupChat: "Диалог",
   contextGroupChatHint: "Предыдущие сообщения, связанные ветки и резюме.",
   contextGroupSources: "Заметки и файлы",
@@ -642,7 +651,6 @@ const ru: Record<Key, string> = {
   memoryBody: "Текст Markdown",
   memoryAliases: "Алиасы, по одному на строку",
   memoryLinks: "Связанные понятия",
-  approvedFolders: "Разрешённые папки хранилища, по одной на строку",
   memoryEdit: "Редактировать запись",
   memoryOpen: "Открыть Markdown-заметку",
   memoryImport: "Импортировать Markdown",
@@ -705,7 +713,7 @@ const ru: Record<Key, string> = {
   sendInspected: "Отправить этот запрос",
   previewChanged: "Черновик или настройки контекста изменились. Обновите предпросмотр.",
   contextFailed: "Не удалось подготовить контекст. Проверьте настройки и заметки, затем обновите.",
-  contextInvalid: "Укажите допустимые папки и бюджет больше резерва ответа.",
+  contextInvalid: "Укажите допустимый бюджет и меньший резерв ответа.",
   contextOverflow: "Обязательный контекст превышает бюджет. Сократите запрос или увеличьте бюджет в инспекторе.",
   instructions: "Инструкции",
   prompt: "Текущий запрос",
@@ -819,14 +827,14 @@ const ru: Record<Key, string> = {
   graphEmpty: "Отправьте сообщение или создайте ветку, чтобы расширить граф.",
   advancedContext: "Расширенные настройки",
   fullHint: "История ветки и закреплённые заметки.",
-  smartHint: "Релевантная история, резюме, память и разрешённые заметки.",
+  smartHint: "Недавний диалог, связанные источники и подходящие записи из памяти.",
   minimalHint: "Только инструкции и ваш вопрос.",
   isolatedHint: "Только ваш вопрос и исходная цитата.",
   linked: "Связанный контекст",
   linkedHint: "Подключённые источники, глобальные предпочтения и до трёх недавних пар сообщений в рамках небольшого автоматического бюджета.",
-  defaultDendriteSpace: "Основное пространство",
-  newDendriteSpace: "Новое пространство Dendrite",
-  dendriteSpaceBusy: "Завершите или остановите текущий запрос перед сменой пространства.",
+  defaultDendriteSpace: "Основной проект",
+  newDendriteSpace: "Новый проект",
+  dendriteSpaceBusy: "Завершите или остановите текущий запрос перед сменой проекта.",
   graphMarkdownPick: "Подключить Markdown-заметку из хранилища",
   graphMemoryNotes: "Заметки памяти",
   graphMemoryHint: "Показать заметки проекта, их источники и вики-ссылки.",
@@ -855,7 +863,7 @@ const ru: Record<Key, string> = {
   untaggedMemory: "Без тега",
   memoryNoEntries: "Добавьте запись или включите автопамять, чтобы Codex сохранял здесь полезные объяснения.",
   memoryGlobalHint: "Сохраните предпочтения для умного контекста.",
-  memoryProjectHint: "Выберите проект, настройте теги и находите объяснения, сохранённые из чата.",
+  memoryProjectHint: "Теги текущего проекта и объяснения, сохранённые из чата.",
   memoryKnowledgeHint: "Организуйте понятия и связывайте родственные идеи.",
   memoryKnownHint: "Понятия, которые вы отметили как изученные.",
   memoryLearningHint: "Понятия, над которыми вы работаете в учебных ветках.",
@@ -874,17 +882,8 @@ const ru: Record<Key, string> = {
   entriesCount: "Записи",
 };
 
-export type UiLanguage = "auto" | "en" | "ru";
-let preference: UiLanguage = "auto";
-
-export function uiLanguagePreference(value: unknown): UiLanguage {
-  return value === "en" || value === "ru" ? value : "auto";
-}
-
-export function setUiLanguage(value: unknown) { preference = uiLanguagePreference(value); }
-
 export function uiLanguage() {
-  return preference === "auto" ? (getLanguage().startsWith("ru") ? "ru" : "en") : preference;
+  return getLanguage().toLowerCase().startsWith("ru") ? "ru" : "en";
 }
 
 export function t(key: Key): string {

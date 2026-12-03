@@ -129,9 +129,9 @@ function historyPath(chat: Chat, target: HistoryPath, branches: Map<string, Bran
   return history;
 }
 
-export function resolveHistory(chat: Chat, branch: Branch): HistoryItem[] {
+export function resolveHistory(chat: Chat, branch: Branch, anchor?: string): HistoryItem[] {
   const branches = new Map(chat.branches.map(item => [item.id, item]));
-  const tasks: HistoryTask[] = [{ branch }];
+  const tasks: HistoryTask[] = [{ branch, anchor }];
   const visited = new Set<string>();
   const messages = new Set<string>();
   const snapshots = new Set<string>();

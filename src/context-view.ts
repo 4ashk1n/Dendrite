@@ -1,41 +1,30 @@
 import { Modal, setIcon, SuggestModal } from "obsidian";
 import { resolveHistory } from "./branches.ts";
 import { actionButton } from "./branch-dialogs.ts";
-import { codexPayload, externalPayload } from "./additional-providers.ts";
-import { responsesPayload } from "./chatgpt.ts";
 import { createSummary } from "./context.ts";
-import { contextLimits, defaultContext, modes } from "./context-types.ts";
+import { contextLimits, defaultContext } from "./context-types.ts";
 import type { ContextSettings, NotePin } from "./context-types.ts";
 import { validContext } from "./domain.ts";
 import type { Branch } from "./domain.ts";
-import { projectMemoryCommand } from "./memory.ts";
-import { markdownLabel } from "./markdown.ts";
 import { t, uiLanguage } from "./i18n.ts";
 import type Dendrite from "./main.ts";
-import type { ContextPreview } from "./main.ts";
-import { approvedFolders } from "./memory.ts";
-import { dropdown, lines } from "./memory-view.ts";
+import type { DraftPreview } from "./main.ts";
+import { budgetSlider, renderModelSettings } from "./request-settings.ts";
 import { iconButton, labelAction } from "./ui.ts";
 
 class PinPicker extends SuggestModal<NotePin> {
-  constructor(private readonly plugin: Dendrite, private readonly branch: Branch,
-    private readonly choose: (pin: NotePin) => void) {
+  constructor(private readonly plugin: Dendrite, private readonly choose: (pin: NotePin) => void) {
     super(plugin.app);
     this.setPlaceholder(t("explicitPaths"));
   }
   getSuggestions(query: string): NotePin[] {
     const memory = this.plugin.memory;
     if (!memory) return [];
-    const projectId = this.plugin.controller?.chat.conversation.projectId;
-    const records = memory.records().filter(entry => entry.kind !== "concept"
-      && (entry.kind !== "entry" || entry.projectId === projectId));
+    const records = memory.records().filter(entry => entry.kind !== "concept");
     const managed = records.map(entry => ({ path: entry.path, memoryId: entry.id }));
-    const known = new Set(managed.map(pin => pin.path));
     const names = new Map(records.map(entry => [entry.id, entry.title]));
-    const local = memory.noteChoices(this.branch.context ?? defaultContext, projectId)
-      .filter(path => !known.has(path)).map(path => ({ path }));
-    return [...managed, ...local].filter((pin: NotePin) =>
-      (pin.path + " " + (names.get(pin.memoryId ?? "") ?? "")).toLowerCase().includes(query.trim().toLowerCase()));
+    const term = query.trim().toLowerCase();
+    return managed.filter(item => ((names.get(item.memoryId) ?? "") + " " + item.path).toLowerCase().includes(term)).slice(0, 30);
   }
   renderSuggestion(pin: NotePin, el: HTMLElement) {
     const title = pin.memoryId && this.plugin.memory?.byId(pin.memoryId)?.title;
@@ -108,236 +97,122 @@ class SummaryDialog extends Modal {
 }
 
 export class ContextInspector extends Modal {
-  private previewId = 0;
-  private readonly expandedGroups = new Set<string>();
-  private panel!: HTMLElement;
+  private version = 0;
   private pins!: HTMLElement;
-  private message!: HTMLElement;
+  private status!: HTMLElement;
   private closed = false;
 
-  constructor(private readonly plugin: Dendrite, private readonly branch: Branch) { super(plugin.app); }
+  constructor(private readonly plugin: Dendrite, private readonly branch: Branch,
+    private readonly draft?: { get: () => DraftPreview; save: (settings: ContextSettings) => void }) { super(plugin.app); }
+
+  private settings() { return this.draft?.get().settings ?? this.branch.context ?? defaultContext; }
 
   onOpen() {
-    const controller = this.plugin.controller!;
-    const settings = this.branch.context ?? defaultContext;
-    this.setTitle(t("contextInspector") + " · " + markdownLabel(this.branch.title));
+    const settings = this.settings();
+    const active = settings.mode === "linked" ? "smart" : settings.mode;
+    this.setTitle(t("requestSettings"));
     this.modalEl.addClass("dendrite-inspector-modal");
-    const cards = this.contentEl.createEl("fieldset", { cls: "dendrite-mode-field" });
-    cards.createEl("legend", { text: t("contextMode") });
-    const primary = cards.createDiv("dendrite-mode-grid");
-    const extra = cards.createEl("details", { cls: "dendrite-extra-modes" });
-    extra.open = settings.mode !== "linked" && settings.mode !== "full";
-    const extraLabel = extra.createEl("summary");
-    const showSelected = (mode: ContextSettings["mode"]) => extraLabel.setText(t("contextExtraModes")
-      + (mode === "linked" || mode === "full" ? "" : " · " + t(mode)));
-    showSelected(settings.mode);
+    renderModelSettings(this.contentEl, this.plugin);
+    const section = this.contentEl.createDiv("dendrite-request-section");
+    section.createEl("h3", { text: t("contextMode") });
+    const grid = section.createDiv("dendrite-mode-grid");
+    const extra = section.createEl("details", { cls: "dendrite-extra-modes" });
+    extra.open = active !== "smart" && active !== "full";
+    extra.createEl("summary", { text: t("contextExtraModes") });
     const secondary = extra.createDiv("dendrite-mode-grid");
-    const marks = { full: "layers", smart: "sparkles", minimal: "minus", isolated: "focus", manual: "list-checks", linked: "link-2" } as const;
-    const descriptions = { full: "fullHint", smart: "smartHint", minimal: "minimalHint", isolated: "isolatedHint", manual: "manualHint", linked: "linkedHint" } as const;
-    for (const mode of ["linked", "full", ...modes.filter(mode => mode !== "linked" && mode !== "full")] as const) {
-      const grid = mode === "linked" || mode === "full" ? primary : secondary;
-      const card = grid.createEl("label", { cls: "dendrite-mode-card" });
+    for (const [mode, icon, description] of [
+      ["smart", "sparkles", "smartHint"], ["full", "layers", "fullHint"],
+      ["minimal", "minus", "minimalHint"], ["isolated", "focus", "isolatedHint"], ["manual", "list-checks", "manualHint"],
+    ] as const) {
+      const card = (mode === "smart" || mode === "full" ? grid : secondary).createEl("label", { cls: "dendrite-mode-card" });
       const radio = card.createEl("input", { attr: { type: "radio", name: "dendrite-context-mode", value: mode } });
-      radio.checked = settings.mode === mode;
+      radio.checked = active === mode;
       radio.setAttribute("aria-label", t(mode));
-      setIcon(card.createSpan({ cls: "dendrite-mode-icon", attr: { "aria-hidden": "true" } }), marks[mode]);
+      setIcon(card.createSpan({ cls: "dendrite-mode-icon", attr: { "aria-hidden": "true" } }), icon);
       card.createEl("strong", { text: t(mode) });
-      card.createEl("small", { text: t(descriptions[mode]) });
+      card.createEl("small", { text: t(description) });
       radio.addEventListener("change", () => {
-        if (radio.checked) {
-          showSelected(mode);
-          this.setSettings({ ...(this.branch.context ?? defaultContext), mode });
-        }
+        if (radio.checked) this.setSettings({ ...this.settings(), mode });
       });
     }
-    const pins = this.contentEl.createDiv("dendrite-inspector-pins");
-    iconButton(pins, "paperclip", t("pinNote"), () => this.pickNote(), { text: true });
-    iconButton(pins, "refresh-cw", t("contextRefresh"), () => { void this.refresh(); });
-    this.pins = pins.createDiv("dendrite-pins");
-    this.panel = this.contentEl.createDiv("dendrite-context-panel");
-    const advanced = this.contentEl.createEl("details", { cls: "dendrite-advanced" });
-    const advancedHeading = advanced.createEl("summary", { cls: "dendrite-context-disclosure" });
-    advancedHeading.createEl("strong", { text: t("advancedContext") });
-    advancedHeading.createEl("small", { text: t("contextAdvancedHint") });
-    const form = advanced.createEl("form", { cls: "dendrite-dialog" });
-    const fields = form.createDiv("dendrite-context-fields");
-    const records = this.plugin.memory?.records() ?? [];
-    const project = dropdown(fields, t("currentProject"), [["", t("noProject")], ...records
-      .filter(entry => entry.kind === "project").map(entry => [entry.id, entry.title] as const)]);
-    project.value = controller.chat.conversation.projectId ?? "";
-    project.parentElement?.createEl("small", { text: t("contextProjectHelp") });
-    const number = (key: "contextBudget" | "contextReserve", value: number) => {
-      const label = fields.createEl("label", { text: t(key) });
-      const input = label.createEl("input", { attr: { type: "number", min: 0, max: contextLimits.budget, required: "true" } });
-      input.value = String(value);
-      label.createEl("small", { text: t(key === "contextBudget" ? "contextBudgetHelp" : "contextReserveHelp") });
-      return input;
-    };
-    const budget = number("contextBudget", settings.budget);
-    const reserve = number("contextReserve", settings.reserve);
-    const folderLabel = form.createEl("label", { text: t("approvedFolders") });
-    const folders = folderLabel.createEl("textarea", { attr: { rows: 2 } });
-    folders.value = settings.folders.join("\n");
-    form.createEl("small", { text: t("contextScopeHint") });
-    const actions = form.createDiv("dendrite-controls");
-    actions.createEl("button", { text: t("applyContext"), attr: { type: "submit" }, cls: "mod-cta" });
-    iconButton(actions, "file-text", t("summaryEdit"), () => this.plugin.showModal(
+    const controls = section.createDiv("dendrite-controls dendrite-request-actions");
+    iconButton(controls, "paperclip", t("pinNote"), () => this.pickNote(), { text: true });
+    this.pins = controls.createDiv("dendrite-pins");
+    const budget = budgetSlider(section, settings.budget);
+    const advanced = section.createEl("details", { cls: "dendrite-advanced" });
+    advanced.createEl("summary", { text: t("advancedContext") });
+    const reserve = advanced.createEl("label", { text: t("contextReserve") })
+      .createEl("input", { attr: { type: "number", min: 0, max: contextLimits.budget, required: "true" } });
+    reserve.value = String(settings.reserve);
+    if (!this.draft) iconButton(advanced, "file-text", t("summaryEdit"), () => this.plugin.showModal(
       new SummaryDialog(this.plugin, this.branch, () => { void this.refresh(); })), { text: true });
-    this.message = form.createEl("small", { attr: { role: "status" } });
-    form.addEventListener("submit", event => {
-      event.preventDefault();
-      try {
-        const next = { ...(this.branch.context ?? defaultContext),
-          budget: Number(budget.value), reserve: Number(reserve.value), folders: approvedFolders(lines(folders.value)) };
-        if (!validContext(next)) throw new Error("Invalid settings");
-        controller.setProject(project.value || undefined);
-        this.setSettings(next);
-      } catch {
-        this.message.setText(t("contextInvalid"));
-      }
-    });
+    const actions = section.createDiv("dendrite-request-footer");
+    this.status = actions.createEl("small", { attr: { role: "status" } });
+    const apply = () => {
+      const amount = budget.valueAsNumber;
+      if (amount > 0 && reserve.valueAsNumber >= amount) reserve.value = String(Math.floor(amount / 4));
+      this.setSettings({ ...this.settings(), budget: amount, reserve: reserve.valueAsNumber });
+    };
+    // Dragging previews the number, then applies once when released. Typed values apply on commit.
+    budget.addEventListener("change", apply);
+    const range = budget.closest(".dendrite-token-field")?.querySelector('input[type="range"]');
+    range?.addEventListener("change", apply);
+    reserve.addEventListener("change", apply);
+    iconButton(actions, "check", t("confirm"), () => {
+      const next = { ...this.settings(), budget: budget.valueAsNumber, reserve: reserve.valueAsNumber };
+      if (this.setSettings(next)) this.close();
+    }, { text: true, cls: "dendrite-primary" });
     this.renderPins();
     void this.refresh();
   }
 
-  onClose() { this.closed = true; this.previewId++; this.contentEl.empty(); }
+  onClose() { this.closed = true; this.version++; this.contentEl.empty(); }
 
   pickNote() {
-    if (!this.closed) this.plugin.showModal(new PinPicker(this.plugin, this.branch, pin => this.addPin(pin)));
-  }
-
-  private addPin(pin: NotePin) {
-    const settings = this.branch.context ?? defaultContext;
-    if (settings.pins.some(other => other.path === pin.path || (pin.memoryId && other.memoryId === pin.memoryId))) return;
-    this.setSettings({ ...settings, pins: [...settings.pins, pin] });
+    if (!this.closed) this.plugin.showModal(new PinPicker(this.plugin, pin => {
+      const settings = this.settings();
+      if (!settings.pins.some(other => other.path === pin.path || (pin.memoryId && other.memoryId === pin.memoryId))) {
+        this.setSettings({ ...settings, pins: [...settings.pins, pin] });
+      }
+    }));
   }
 
   private setSettings(settings: ContextSettings) {
-    if (!validContext(settings)) {
-      this.message.setText(t("contextInvalid"));
-      return;
+    if (!validContext(settings)) { this.status.setText(t("contextInvalid")); return false; }
+    if (this.draft) this.draft.save(settings);
+    else {
+      this.plugin.controller?.setContext(this.branch, settings);
+      void this.plugin.controller?.flush();
     }
-    this.plugin.controller?.setContext(this.branch, settings);
-    void this.plugin.controller?.flush();
-    this.message.empty();
     this.renderPins();
     void this.refresh();
+    return true;
   }
 
   private renderPins() {
     this.pins.empty();
-    for (const [index, pin] of (this.branch.context ?? defaultContext).pins.entries()) {
-      const current = pin.memoryId ? this.plugin.memory?.byId(pin.memoryId)?.path ?? pin.path : pin.path;
-      const button = actionButton(this.pins, current + " ×", () => {
-        const settings = this.branch.context ?? defaultContext;
+    for (const [index, pin] of this.settings().pins.entries()) {
+      const record = pin.memoryId ? this.plugin.memory?.byId(pin.memoryId) : undefined;
+      const label = record?.title ?? pin.path.split("/").at(-1) ?? pin.path;
+      const button = actionButton(this.pins, label + " ×", () => {
+        const settings = this.settings();
         this.setSettings({ ...settings, pins: settings.pins.filter((_, pinIndex) => pinIndex !== index) });
       });
-      labelAction(button, t("removePin") + " · " + current);
+      labelAction(button, t("removePin") + " · " + label);
     }
   }
 
   private async refresh() {
-    if (this.closed) return;
-    const id = ++this.previewId;
-    if (projectMemoryCommand(this.branch.draft)) {
-      this.panel.empty();
-      this.panel.createEl("p", { text: t("projectMemoryLocal") });
-      iconButton(this.panel, "save", t("confirm"), () => {
-        void this.plugin.send(undefined, this.branch, undefined, () => this.close());
-      }, { text: true, cls: "dendrite-primary" });
-      return;
-    }
-    for (const item of this.panel.querySelectorAll<HTMLDetailsElement>(".dendrite-source-group")) {
-      const key = item.dataset.group!;
-      if (item.open) this.expandedGroups.add(key);
-      else this.expandedGroups.delete(key);
-    }
-    this.panel.setText(t("planning"));
+    const id = ++this.version;
+    this.status.setText(t("planning"));
     try {
-      const preview = await this.plugin.preview(this.branch);
-      if (this.closed || id !== this.previewId) return;
-      this.renderParts(preview);
+      const { plan } = await this.plugin.preview(this.branch, undefined, this.draft?.get());
+      if (this.closed || id !== this.version) return;
+      const usage = plan.tokens.toLocaleString(uiLanguage());
+      const limit = Number.isFinite(plan.allowance) ? plan.allowance.toLocaleString(uiLanguage()) : "∞";
+      this.status.setText(plan.overflow ? t("contextOverflow") : usage + " / " + limit + " " + t("contextTokenUnit"));
     } catch {
-      if (!this.closed && id === this.previewId) this.panel.setText(t("contextFailed"));
+      if (!this.closed && id === this.version) this.status.setText(t("contextFailed"));
     }
-  }
-
-  private renderParts(preview: ContextPreview) {
-    this.panel.empty();
-    const { plan, request, provider } = preview;
-    const budget = this.panel.createDiv("dendrite-budget");
-    const top = budget.createDiv("dendrite-budget-header");
-    top.createEl("strong", { text: t("contextEstimate") });
-    const available = plan.allowance;
-    top.createSpan({ text: plan.tokens.toLocaleString(uiLanguage()) + " / " + available.toLocaleString(uiLanguage()) + " " + t("contextTokenUnit") });
-    const meter = budget.createEl("progress", { attr: { max: available, value: Math.min(plan.tokens, available),
-      "aria-label": t("contextEstimate") } });
-    meter.classList.toggle("is-overflow", plan.overflow);
-    budget.createEl("small", { text: t("contextTokenHint") });
-    if (plan.overflow) budget.createEl("p", { text: t("contextOverflow"), cls: "dendrite-context-error" });
-
-    const overview = this.panel.createDiv("dendrite-context-overview");
-    overview.createEl("h3", { text: t("contextOverview") });
-    overview.createEl("p", { text: t("contextOverviewHint") });
-    const sourceKind = (kind: string) => ["history", "merge", "summary", "quote"].includes(kind) ? "conversation"
-      : kind === "instructions" || kind === "prompt" ? "message" : "sources";
-    const names = new Map(this.plugin.controller?.chat.branches.map(branch => [branch.id, markdownLabel(branch.title)]));
-    const reasons = { budget: "contextReasonBudget", mode: "contextReasonMode", disabled: "contextReasonDisabled",
-      unavailable: "contextReasonUnavailable" } as const;
-    for (const [key, icon, title, hint] of [
-      ["conversation", "messages-square", "contextGroupChat", "contextGroupChatHint"],
-      ["sources", "files", "contextGroupSources", "contextGroupSourcesHint"],
-      ["message", "send", "contextGroupMessage", "contextGroupMessageHint"],
-    ] as const) {
-      const items = plan.parts.filter(item => sourceKind(item.kind) === key);
-      const section = overview.createEl("details", { cls: "dendrite-source-group" });
-      section.dataset.group = key;
-      section.open = this.expandedGroups.has(key);
-      const heading = section.createEl("summary");
-      setIcon(heading.createSpan({ cls: "dendrite-source-icon", attr: { "aria-hidden": "true" } }), icon);
-      const copy = heading.createDiv("dendrite-source-copy");
-      copy.createEl("strong", { text: t(title) });
-      copy.createEl("small", { text: t(hint) });
-      heading.createSpan({ cls: "dendrite-source-count", text: t("contextIncluded") + " · " + items.filter(item => item.reason === "included").length });
-      if (!items.length) section.classList.add("is-empty");
-      const rows = section.createDiv("dendrite-source-rows");
-      if (!items.length && key === "sources") rows.createEl("p", { text: t("contextNoSources") });
-      for (const item of items) {
-        const row = rows.createDiv("dendrite-context-part");
-        const details = row.createEl("details");
-        const label = item.label ? " · " + (names.get(item.label) ?? item.label) : "";
-        const header = details.createEl("summary");
-        header.createSpan({ text: t(item.kind) + label });
-        const reason = Object.hasOwn(reasons, item.reason) ? reasons[item.reason as keyof typeof reasons] : item.reason;
-        header.createEl("small", { text: t(item.reason === "included" && item.excerpted ? "contextDocumentExcerpt" : reason) + (item.tokens ? " · " + item.tokens.toLocaleString(uiLanguage()) + " " + t("contextTokenUnit") : "") });
-        if (!item.required && ["included", "disabled", "budget"].includes(item.reason)) {
-          const checkbox = row.createEl("input", { attr: { type: "checkbox", role: "switch" } });
-          labelAction(checkbox, t("contextPartToggle") + " · " + t(item.kind) + label);
-          checkbox.checked = !plan.settings.excluded.includes(item.id);
-          checkbox.addEventListener("change", () => {
-            const settings = this.branch.context ?? defaultContext;
-            const remaining = settings.excluded.filter(id => id !== item.id);
-            this.setSettings({ ...settings, excluded: checkbox.checked ? remaining : [...remaining, item.id] });
-          });
-        }
-        const text = item.instruction ?? item.messages.map(message => message.content).join("\n\n");
-        if (text) details.createEl("pre", { text });
-      }
-    }
-    const payload = this.panel.createEl("details", { cls: "dendrite-payload-section" });
-    const technical = payload.createEl("summary", { cls: "dendrite-context-disclosure" });
-    technical.createEl("strong", { text: t("clientPayload") + " · " + request.model });
-    technical.createEl("small", { text: t("contextTechnicalHint") });
-    const wire = provider === "chatgpt" ? responsesPayload(request) : provider === "codex" ? codexPayload(request)
-      : provider === "external" ? externalPayload(request) : request;
-    payload.createEl("pre", { text: typeof wire === "string" ? wire : JSON.stringify(wire, null, 2), cls: "dendrite-context-payload" });
-    const footer = this.panel.createDiv("dendrite-inspector-actions");
-    const send = iconButton(footer, "arrow-up", t("sendInspected"), () => {
-      send.disabled = true;
-      void this.plugin.send(undefined, this.branch, preview, () => this.close()).then(started => {
-        if (!started && !this.closed) send.disabled = false;
-      });
-    }, { text: true, cls: "dendrite-primary" });
-    send.disabled = !plan.prompt || plan.overflow || !this.plugin.canSendBranch(this.branch);
   }
 }

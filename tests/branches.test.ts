@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setImmediate } from "node:timers/promises";
 import { test } from "node:test";
-import { forkBranch, lineage, mergeSnapshot, resolveMessages, visiblePages } from "../src/branches.ts";
+import { forkBranch, lineage, mergeSnapshot, resolveMessages, visiblePages, resolveHistory } from "../src/branches.ts";
 import { ChatController } from "../src/controller.ts";
 import { makeAnchor, newChat, parseChat } from "../src/domain.ts";
 import type { Branch, Turn } from "../src/domain.ts";
@@ -353,4 +353,15 @@ test("long card titles expand the layout and stay visible along the bottom edge"
   assert.ok(document.height > headerHeight);
   assert.deepEqual(new GraphViewport(nodes).query(document.x, document.y + document.height - 1,
     document.x + 1, document.y + document.height + 1), [document]);
+});
+
+test("the graph draft can resolve the same history as a future fork without creating it", () => {
+  const chat = newChat();
+  const root = chat.branches[0];
+  const { assistant } = addTurn(root, "first question", "first reply");
+  addTurn(root, "later question", "not part of the draft");
+  const before = resolveHistory(chat, root, assistant.id);
+  assert.equal(chat.branches.length, 1);
+  const fork = forkBranch(chat, root, assistant.id, { start: 0, end: 0 });
+  assert.deepEqual(resolveHistory(chat, fork), before);
 });

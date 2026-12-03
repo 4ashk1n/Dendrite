@@ -9,7 +9,7 @@ import { TextDialog } from "./branch-dialogs.ts";
 import { ChatController, defaultGenerationMinutes, validGenerationMinutes } from "./controller.ts";
 import { anchoredMessage, isId, makeAnchor, record } from "./domain.ts";
 import type { Anchor, Branch, ContextDocument, Turn } from "./domain.ts";
-import { setUiLanguage, t, uiLanguage, uiLanguagePreference } from "./i18n.ts";
+import { t, uiLanguage } from "./i18n.ts";
 import { ChatGptProvider, usageSettings } from "./chatgpt.ts";
 import { ChatGptAuth } from "./oauth.ts";
 import { localSessionStore } from "./session-store.ts";
@@ -35,8 +35,9 @@ import { estimateInput } from "./usage.ts";
 import type { UsageEvent } from "./usage.ts";
 import { UsageBar } from "./usage-view.ts";
 
+export type DraftPreview = { prompt: string; fork?: string; settings?: ContextSettings };
 export type ContextPreview = { branchId: string; revision: string; provider: Provider["id"];
-  request: Request; plan: PreparedContext };
+  request: Request; plan: PreparedContext; graphSources: Map<string, string>; graphExcluded: Map<string, string> };
 
 // Obsidian evaluates a fresh plugin module after re-enabling it in the same vault.
 const shutdown = Symbol.for("dendrite.vaultShutdown");
@@ -49,6 +50,8 @@ export default class Dendrite extends Plugin {
   spaces: DendriteSpace[] = [];
   activeSpace?: string;
   private switchingSpace = false;
+
+  get projectName() { return this.spaces.find(item => item.id === this.activeSpace)?.name ?? t("defaultDendriteSpace"); }
 
   get workspaceFolder() {
     return this.activeSpace ? this.rootFolder + "/Spaces/" + this.activeSpace : this.rootFolder;
@@ -103,7 +106,6 @@ export default class Dendrite extends Plugin {
   async onload() {
     await (this.app.vault as ReloadingVault)[shutdown];
     if (this.unloaded) return;
-    setUiLanguage(this.app.loadLocalStorage("dendrite-language"));
     const { folder, concurrency, codexPath, endpoint, externalModel, generationMinutes, spaces } = record(await this.loadData());
     if (this.unloaded) return;
     if (typeof folder === "string") this.folder = folder;
@@ -134,6 +136,7 @@ export default class Dendrite extends Plugin {
     { invalid: t("authCallbackInvalid"), done: t("authCallbackReturn") });
     this.registerView(viewType, leaf => new ChatView(leaf, this));
     this.registerView(graphViewType, leaf => new GraphView(leaf, this));
+    this.registerHoverLinkSource("dendrite", { display: "Dendrite", defaultMod: false });
     this.registerView(memoryViewType, leaf => new MemoryView(leaf, this));
     this.app.workspace.onLayoutReady(() => this.mountSidebarUsage());
     this.registerEvent(this.app.workspace.on("layout-change", () => this.mountSidebarUsage()));
@@ -234,6 +237,7 @@ export default class Dendrite extends Plugin {
       this.activeSpace = selected;
       this.app.saveLocalStorage("dendrite-space", selected ?? null);
       this.activateSpace(space);
+      if (created) await this.ensureProjectMemory();
       if (view === "chat") await this.openChat();
       else if (view === "graph") await this.openGraph();
       else await this.openMemory();
@@ -332,7 +336,26 @@ export default class Dendrite extends Plugin {
   }
 
   async openGraph() { await this.openView(graphViewType); }
-  async openMemory() { await this.openView(memoryViewType); }
+  async openMemory() {
+    await this.ensureProjectMemory();
+    await this.openView(memoryViewType);
+  }
+
+  async ensureProjectMemory() {
+    const controller = this.controller;
+    const memory = this.memory;
+    if (this.unloaded || !controller || !memory) return;
+    const current = controller.chat.conversation.projectId;
+    if (current && memory.byId(current)?.kind === "project") return current;
+    try {
+      const entry = await memory.ensureProject(current, this.projectName);
+      if (controller !== this.controller || this.unloaded) return;
+      controller.setProject(entry.id);
+      return entry.id;
+    } catch {
+      if (!this.unloaded) new Notice(t("memoryFailed"));
+    }
+  }
 
   private async openView(type: string, primary?: WorkspaceLeaf, central = false) {
     if (this.unloaded) return;
@@ -371,10 +394,6 @@ export default class Dendrite extends Plugin {
     this.setModelOptions(id, undefined, this.codexPermission);
   }
 
-  showModelSettings() {
-    this.showModal(new ModelSettingsDialog(this.app, this));
-  }
-
   setModelOptions(model: string, effort: Effort | undefined, permission: CodexPermission) {
     if (this.providerBusy || this.connection) return;
     const selected = this.models.find(item => item.id === model);
@@ -396,7 +415,7 @@ export default class Dendrite extends Plugin {
   }
 
   private requestOptions(settings?: ContextSettings, projectId?: string) {
-    const agentMemory = settings?.mode === "full" || settings?.mode === "smart";
+    const agentMemory = settings?.mode === "full" || settings?.mode === "smart" || settings?.mode === "linked";
     const project = projectId && this.memory?.byId(projectId);
     const autoProjectMemory = project && agentMemory && this.autoProjectMemory && codexCanWrite(this.codexPermission);
     return {
@@ -527,18 +546,19 @@ export default class Dendrite extends Plugin {
     }
   }
 
-  private contextState(branch: Branch, retry?: Turn) {
+  private contextState(branch: Branch, retry?: Turn, draft?: DraftPreview) {
     const chat = this.controller!.chat;
-    const prompt = (retry?.user.content ?? branch.draft).trim();
-    const history = resolveHistory(chat, branch);
-    const settings = branch.context ?? defaultContext;
+    const prompt = (draft?.prompt ?? retry?.user.content ?? branch.draft).trim();
+    const history = resolveHistory(chat, branch, draft?.fork);
+    const settings = draft?.settings ?? branch.context ?? defaultContext;
     const projectId = chat.conversation.projectId;
     const provider = this.provider.id;
     const model = provider === "mock" ? "mock" : this.model;
-    const linkedIds = new Set(branch.documents);
+    const linkedIds = new Set(draft?.fork ? undefined : branch.documents);
     const documents = (chat.ui.documents ?? []).filter(document => linkedIds.has(document.id));
-    const documentVersions = documents.map(({ id, path }) => [id, path, this.app.vault.getFileByPath(path)?.stat]);
     const options = this.requestOptions(settings, projectId);
+    if (draft) return { revision: "", history, prompt, settings, projectId, provider, model, documents, options };
+    const documentVersions = documents.map(({ id, path }) => [id, path, this.app.vault.getFileByPath(path)?.stat]);
     const pinVersions = settings.pins.map(({ path, memoryId }) => {
       const current = memoryId ? this.memory?.byId(memoryId)?.path ?? path : path;
       return [current, this.app.vault.getFileByPath(current)?.stat];
@@ -547,10 +567,10 @@ export default class Dendrite extends Plugin {
     return { revision, history, prompt, settings, projectId, provider, model, documents, options };
   }
 
-  async preview(branch: Branch, retry?: Turn): Promise<ContextPreview> {
-    const { revision, history, prompt, settings, projectId, provider, model, documents, options } = this.contextState(branch, retry);
-    const summary = branch.summary;
-    const quote = branch.forkKind === "fork" && !branch.detachedParent ? branch.anchor : undefined;
+  async preview(branch: Branch, retry?: Turn, draft?: DraftPreview): Promise<ContextPreview> {
+    const { revision, history, prompt, settings, projectId, provider, model, documents, options } = this.contextState(branch, retry, draft);
+    const summary = draft?.fork ? undefined : branch.summary;
+    const quote = !draft?.fork && branch.forkKind === "fork" && !branch.detachedParent ? branch.anchor : undefined;
     const [memory, files] = await Promise.all([
       this.memory?.contextSources(prompt || quote?.quote || "", settings, projectId),
       this.documents?.sources(documents, settings),
@@ -560,7 +580,26 @@ export default class Dendrite extends Plugin {
     const providerContext = provider === "codex" ? codexMemoryContext(options)
       + ("projectTags" in options ? JSON.stringify({ project_tags: options.projectTags }) : "") : undefined;
     const plan = buildContext({ prompt, history, settings, summary, quote, sources, providerContext });
-    return { branchId: branch.id, revision, provider, plan, request: {
+    const reasons = new Map(plan.parts.map(part => [part.id, part.reason]));
+    const graphSources = new Map<string, string>(), graphExcluded = new Map<string, string>();
+    const mark = (node: string, part: string) => {
+      const reason = reasons.get(part);
+      if (reason === "included") graphSources.set(node, part);
+      if (reason === "disabled") graphExcluded.set(node, part);
+    };
+    for (const { id, messages } of history) {
+      if (!reasons.has(id)) continue;
+      for (const message of messages) mark(message.id, id);
+    }
+    if (plan.parts.some(part => part.kind === "merge")) for (const owner of this.controller?.chat.branches ?? []) {
+      for (const merge of owner.merges) mark(merge.anchor.messageId, merge.id);
+    }
+    for (const id of reasons.keys()) {
+      if (id.startsWith("document:")) mark(id.slice(9), id);
+      if (id.startsWith("memory:")) mark("memory-" + id.slice(7), id);
+    }
+    if (quote) mark(quote.messageId, "quote");
+    return { branchId: branch.id, revision, provider, plan, graphSources, graphExcluded, request: {
       requestId: randomUUID(), mode: "chat", model, ...options, messages: plan.messages, instructions: plan.instructions,
     } };
   }
@@ -574,6 +613,9 @@ export default class Dendrite extends Plugin {
     this.notify();
     let preview: ContextPreview;
     try {
+      if (!inspected && !this.controller?.chat.conversation.projectId && (branch.context ?? defaultContext).mode !== "isolated") {
+        await this.ensureProjectMemory();
+      }
       preview = inspected ?? await this.preview(branch, retry);
       if (preview.branchId !== branch.id || preview.revision !== this.contextState(branch, retry).revision) {
         new Notice(t("previewChanged"));
@@ -678,7 +720,7 @@ export default class Dendrite extends Plugin {
     if (!codexCanWrite(this.codexPermission)) return "autoMemoryNeedsWrite";
     if (!this.controller?.chat.conversation.projectId) return "autoMemoryNeedsProject";
     const mode = (this.controller.selected.context ?? defaultContext).mode;
-    return mode === "full" || mode === "smart" ? "autoMemoryReady" : "autoMemoryNeedsContext";
+    return mode === "full" || mode === "smart" || mode === "linked" ? "autoMemoryReady" : "autoMemoryNeedsContext";
   }
 
   setAutoProjectMemory(enabled: boolean) {
@@ -808,11 +850,6 @@ class HistorySettings extends PluginSettingTab {
     let concurrency = this.plugin.concurrency;
     let codexPath = this.plugin.codexPath;
     let generationMinutes = this.plugin.generationMinutes;
-    new Setting(this.containerEl).setName(t("uiLanguage")).setDesc(t("uiLanguageHint")).addDropdown(dropdown => {
-      dropdown.addOption("auto", t("uiLanguageAutomatic")).addOption("ru", "Русский").addOption("en", "English");
-      dropdown.setValue(uiLanguagePreference(this.app.loadLocalStorage("dendrite-language")));
-      dropdown.onChange(value => this.app.saveLocalStorage("dendrite-language", uiLanguagePreference(value)));
-    });
     new Setting(this.containerEl)
       .setName(t("folder"))
       .setDesc(t("folderHint"))
@@ -863,49 +900,6 @@ class ExternalDialog extends Modal {
       void this.plugin.connectExternal(endpoint.value, model.value, key.value).then(connected => {
         if (connected) this.close();
       }).catch(() => status.setText(t("externalInvalid"))).finally(() => { submit.disabled = false; });
-    });
-  }
-}
-
-class ModelSettingsDialog extends Modal {
-  constructor(app: App, private readonly plugin: Dendrite) { super(app); }
-
-  onOpen() {
-    const plugin = this.plugin;
-    this.setTitle(t("modelSettings") + " · " + plugin.providerName());
-    const form = this.contentEl.createEl("form", { cls: "dendrite-dialog" });
-    const select = (key: "model" | "reasoningLevel" | "permissionMode") =>
-      form.createEl("label", { text: t(key) }).createEl("select");
-    const model = select("model");
-    const models = plugin.models.length ? plugin.models : [{ id: "", label: plugin.providerName() }];
-    for (const item of models) model.createEl("option", { value: item.id, text: item.label });
-    model.value = plugin.model;
-    const effort = select("reasoningLevel");
-    const renderEffort = (value?: Effort) => {
-      effort.empty();
-      effort.createEl("option", { value: "", text: t("providerDefault") });
-      const levels = plugin.models.find(item => item.id === model.value)?.efforts ?? [];
-      for (const level of levels) effort.createEl("option", { value: level, text: level });
-      effort.disabled = !levels.length;
-      effort.value = value && levels.includes(value) ? value : "";
-    };
-    renderEffort(plugin.effort);
-    model.addEventListener("change", () => renderEffort());
-    let permission: HTMLSelectElement | undefined;
-    if (plugin.provider.id === "codex") {
-      permission = select("permissionMode");
-      permission.createEl("option", { value: "read-only", text: t("permissionRead") });
-      permission.createEl("option", { value: "workspace-write", text: t("permissionWrite") });
-      permission.createEl("option", { value: "project-write", text: t("permissionProjectWrite") });
-      permission.value = plugin.codexPermission;
-      form.createEl("small", { text: t("permissionHint") });
-    }
-    form.createEl("button", { text: t("confirm"), cls: "mod-cta", attr: { type: "submit" } });
-    form.addEventListener("submit", event => {
-      event.preventDefault();
-      plugin.setModelOptions(model.value, isEffort(effort.value) ? effort.value : undefined,
-        permission?.value === "read-only" || codexCanWrite(permission?.value) ? permission.value : "workspace-write");
-      this.close();
     });
   }
 }

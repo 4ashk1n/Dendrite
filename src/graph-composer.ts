@@ -1,5 +1,7 @@
 import { Component, MarkdownRenderer, setIcon } from "obsidian";
 import { ChatDocuments } from "./chat-documents.ts";
+import { defaultContext } from "./context-types.ts";
+import type { ContextSettings } from "./context-types.ts";
 import { ContextInspector } from "./context-view.ts";
 import type { ChatController } from "./controller.ts";
 import type { Branch, Point } from "./domain.ts";
@@ -16,15 +18,21 @@ export class GraphComposer {
   private readonly preview: HTMLElement;
   private readonly mark: HTMLElement;
   private readonly status: HTMLElement;
+  private readonly contextCount: HTMLElement;
   private readonly provider: HTMLButtonElement;
   private readonly lifetime = new AbortController();
   private readonly attachments?: ChatDocuments;
   private shown = "";
   private isMarkdown = false;
   private renderer?: Component;
+  private override?: ContextSettings;
+  private readonly forkSettings = {
+    get: () => this.draftPreview,
+    save: (settings: ContextSettings) => { this.override = settings; this.contextChanged(); },
+  };
 
   constructor(stage: HTMLElement, private readonly plugin: Dendrite, private readonly controller: ChatController,
-    readonly node: ConversationChatNode, readonly forks: boolean, send: (text: string) => void, close: () => void) {
+    readonly node: ConversationChatNode, readonly forks: boolean, send: (text: string) => void, close: () => void, private readonly contextChanged: () => void) {
     this.element = stage.createEl("section", { cls: "dendrite-node-composer", attr: { "aria-label": t("graphReply") } });
     const header = this.element.createDiv("dendrite-node-composer-header");
     header.createEl("strong", { text: node.branch.title });
@@ -33,16 +41,17 @@ export class GraphComposer {
     this.preview = this.element.createDiv("dendrite-node-composer-preview");
     this.preview.hidden = true;
     this.status = this.element.createEl("small", { attr: { role: "status" }, cls: "dendrite-node-composer-status" });
+    this.contextCount = this.element.createEl("small", { cls: "dendrite-node-context-count" });
+    this.contextCount.hidden = true;
     const form = this.element.createEl("form");
     this.input = form.createEl("textarea", { attr: { rows: "2", placeholder: t("draft"), "aria-label": t("draft") } });
     const actions = form.createDiv("dendrite-node-composer-actions");
+    const inspect = () => plugin.showModal(new ContextInspector(plugin, node.branch, this.forks ? this.forkSettings : undefined));
     if (context) {
-      const inspect = () => plugin.showModal(new ContextInspector(plugin, node.branch));
       this.attachments = new ChatDocuments(form, actions, context, inspect, plugin, controller, node.branch,
         this.lifetime.signal, () => this.update());
-      iconButton(actions, "sliders-horizontal", t("contextInspector"), inspect);
     }
-    iconButton(actions, "settings-2", t("modelSettings"), () => plugin.showModelSettings());
+    iconButton(actions, "sliders-horizontal", t("requestSettings"), inspect);
     this.provider = menuButton(actions, "chevron-down", plugin.providerName(), () => [
       { icon: "terminal", label: "Codex", description: t("codexHint"), checked: plugin.provider.id === "codex",
         disabled: plugin.providerBusy || !!plugin.connection, run: () => { void plugin.connectCodex(); } },
@@ -63,6 +72,7 @@ export class GraphComposer {
     this.input.addEventListener("input", () => {
       if (!forks) controller.setDraft(this.input.value, node.branch);
       this.update();
+      this.contextChanged();
     }, { signal });
     this.input.addEventListener("keydown", event => {
       if (!event.isComposing && event.key === "Enter" && !event.shiftKey && !this.send.disabled && !this.isBusy()) {
@@ -80,6 +90,21 @@ export class GraphComposer {
   }
 
   get branch(): Branch { return this.node.branch; }
+  get draftPreview() {
+    const settings = this.forks ? this.override ?? { ...(this.branch.context ?? defaultContext), pins: [], excluded: [] } : this.branch.context;
+    return { prompt: this.input.value, ...(this.forks ? { fork: this.node.message?.id } : {}), settings };
+  }
+  showContext(count: number) {
+    this.contextCount.hidden = !count;
+    if (count) this.contextCount.setText(t("contextHighlight") + " · " + count);
+  }
+  exclude(id: string, value: boolean) {
+    const settings = this.draftPreview.settings ?? defaultContext;
+    const next = { ...settings, excluded: [...settings.excluded.filter(item => item !== id), ...(value ? [id] : [])] };
+    if (this.forks) this.override = next;
+    else this.controller.setContext(this.branch, next);
+    this.contextChanged();
+  }
   private isBusy() { return !this.forks && this.controller.isBusy(this.branch); }
 
   update() {

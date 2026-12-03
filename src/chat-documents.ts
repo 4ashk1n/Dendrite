@@ -25,7 +25,7 @@ export class ChatDocuments {
     this.chips = this.sources.createDiv("dendrite-chat-documents");
     const note = this.sources.createDiv("dendrite-branch-sources-help");
     note.createEl("small", { text: t("documentBranchHint") });
-    iconButton(note, "sliders-horizontal", t("contextInspector"), inspect);
+    iconButton(note, "sliders-horizontal", t("requestSettings"), inspect);
     const input = form.createEl("input", { attr: { type: "file", multiple: "", accept: documentAccept } });
     input.hidden = true;
     const add = async (uploads: { name: string; load: () => Promise<string> }[]) => {

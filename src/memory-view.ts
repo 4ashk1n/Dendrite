@@ -49,7 +49,7 @@ class MemoryEditor extends Modal {
     const { draft, raw } = this.edit;
     this.setTitle(t(this.tagsOnly ? "editProjectTags" : raw === undefined ? "newMemory" : "memoryEdit") + " · " + t(labels[draft.kind]));
     const form = this.contentEl.createEl("form", { cls: "dendrite-dialog" });
-    const text = (key: "memoryTitle" | "memoryBody" | "approvedFolders" | "projectTags", value: string, rows?: number) => {
+    const text = (key: "memoryTitle" | "memoryBody" | "projectTags", value: string, rows?: number) => {
       const label = form.createEl("label", { text: t(key) });
       const field = rows ? label.createEl("textarea", { attr: { rows } }) : label.createEl("input", { attr: { maxlength: "120", required: "true" } });
       field.value = value;
@@ -57,7 +57,6 @@ class MemoryEditor extends Modal {
     };
     const title = this.tagsOnly ? undefined : text("memoryTitle", draft.title);
     const body = this.tagsOnly ? undefined : text("memoryBody", draft.body, 8);
-    const folders = !this.tagsOnly && draft.kind === "project" ? text("approvedFolders", draft.folders.join("\n"), 3) : undefined;
     const tags = draft.kind === "project" ? text("projectTags", (draft.tags ?? []).join("\n"), 3) : undefined;
     if (tags) form.createEl("small", { text: t("projectTagsHint") });
     const catalog = draft.kind === "entry" && draft.projectId ? memory.byId(draft.projectId)?.tags ?? [] : [];
@@ -88,7 +87,7 @@ class MemoryEditor extends Modal {
         return;
       }
       submit.disabled = true;
-      const fields = { ...draft, title: title?.value ?? draft.title, body: body?.value ?? draft.body, folders: folders ? lines(folders.value) : draft.folders,
+      const fields = { ...draft, title: title?.value ?? draft.title, body: body?.value ?? draft.body, folders: [],
         tags: tags ? catalog : selectedTags.filter(([, input]) => input.checked).map(([tag]) => tag) };
       void memory.save({ draft: fields, raw }).then(async saved => {
         if (saved.kind === "project" && raw === undefined) {
@@ -110,6 +109,7 @@ class MemoryEditor extends Modal {
           const controller = this.plugin.controller;
           if (controller?.chat.conversation.projectId === draft.id) {
             controller.setProject();
+            await this.plugin.ensureProjectMemory();
             if (!(await controller.flush())) new Notice(t("storageWrite"));
           }
           new Notice(t("trashed"));
@@ -160,7 +160,6 @@ export class MemoryView extends ItemView {
   private controls!: HTMLElement;
   private categoryNav!: HTMLElement;
   private resultCount?: HTMLElement;
-  private projectSelect?: HTMLSelectElement;
   private filters?: HTMLElement;
   private autoMemory?: { toggle: HTMLInputElement; status: HTMLElement };
   private entryActions: HTMLButtonElement[] = [];
@@ -219,7 +218,6 @@ export class MemoryView extends ItemView {
     this.controls.empty();
     this.categoryNav.empty();
     this.categoryCounts.clear();
-    this.projectSelect = undefined;
     this.resultCount = undefined;
     this.filters = undefined;
     this.autoMemory = undefined;
@@ -248,7 +246,6 @@ export class MemoryView extends ItemView {
 
     const tools = top.createDiv("dendrite-memory-actions");
     const kind = this.category === "global" ? "global" : "entry";
-    if (kind === "entry") iconButton(tools, "folder-plus", t("newProject"), () => this.create("project"), { text: true });
     const importButton = iconButton(tools, "upload", t("memoryImport"), () => {
       if (this.plugin.memory) this.plugin.showModal(new ImportMemory(this.plugin, kind, this.project));
     }, { text: true });
@@ -256,13 +253,6 @@ export class MemoryView extends ItemView {
     if (kind === "entry") this.entryActions.push(importButton, createButton);
 
     const filters = this.controls.createDiv("dendrite-memory-tools");
-    if (this.category === "project") {
-      this.projectSelect = dropdown(filters, t("currentProject"), []);
-      this.projectSelect.addEventListener("change", () => {
-        this.plugin.controller?.setProject(this.projectSelect?.value || undefined);
-        void this.plugin.controller?.flush();
-      });
-    }
     const searchBox = filters.createDiv("dendrite-memory-search");
     setIcon(searchBox.createSpan({ attr: { "aria-hidden": "true" } }), "search");
     const search = searchBox.createEl("input", { attr: { type: "search", placeholder: t("memorySearch"), "aria-label": t("memorySearch") } });
@@ -290,7 +280,7 @@ export class MemoryView extends ItemView {
     if (status.textContent !== label) status.setText(label);
   }
 
-  private create(kind: "entry" | "project" | "global") {
+  private create(kind: "entry" | "global") {
     if (!this.plugin.memory || kind === "entry" && !this.project) return;
     const draft = newMemory(kind);
     if (kind === "entry") draft.projectId = this.project;
@@ -321,19 +311,9 @@ export class MemoryView extends ItemView {
       return;
     }
 
-    if (this.projectSelect) {
-      const select = this.projectSelect;
-      const key = JSON.stringify(projects.map(({ id, title }) => [id, title]));
-      if (select.dataset.projects !== key) {
-        select.empty();
-        select.createEl("option", { value: "", text: t("noProject") });
-        for (const project of projects) select.createEl("option", { value: project.id, text: project.title });
-        select.dataset.projects = key;
-      }
-      select.value = selected?.id ?? "";
-    }
     for (const button of this.entryActions) button.disabled = !selected;
-    const catalog = selected?.tags ?? [];
+    const tagsByProject = new Map(projects.map(project => [project.id, project.tags ?? []]));
+    const catalog = [...new Set(projects.flatMap(project => project.tags ?? []))];
     if (this.tag && this.tag !== "!" && !catalog.includes(this.tag)) this.tag = "";
     if (this.filters) {
       this.filters.empty();
@@ -353,9 +333,9 @@ export class MemoryView extends ItemView {
     }
     const query = normalizeTerm(this.query);
     const inView = entries.filter(entry => this.category === "global" ? entry.kind === "global"
-      : entry.kind === "entry" && entry.projectId === selected?.id);
+      : entry.kind === "entry");
     const filtered = inView.filter(entry => {
-      const tags = allowedMemoryTags(entry.tags, catalog);
+      const tags = allowedMemoryTags(entry.tags, tagsByProject.get(entry.projectId ?? "") ?? []);
       return (!this.tag || (this.tag === "!" ? !tags.length : tags.includes(this.tag)))
         && [entry.title, ...entry.aliases, ...tags].some(text => normalizeTerm(text).includes(query));
     });
@@ -369,7 +349,7 @@ export class MemoryView extends ItemView {
       return;
     }
     const grid = this.results.createDiv("dendrite-memory-grid");
-    for (const entry of filtered) this.renderCard(grid, entry, allowedMemoryTags(entry.tags, catalog));
+    for (const entry of filtered) this.renderCard(grid, entry, allowedMemoryTags(entry.tags, tagsByProject.get(entry.projectId ?? "") ?? []));
   }
 
   private edit(entry: MemoryRecord, tagsOnly = false) {

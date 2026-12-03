@@ -34,6 +34,17 @@ export class GraphView extends ItemView {
   private detail?: GraphDetail;
   private detailObserver?: ResizeObserver;
   private runTimer?: ReturnType<typeof setInterval>;
+  private contextTimer?: ReturnType<typeof setTimeout>;
+  private contextGeneration = 0;
+  private contextEpoch = 0;
+  private contextKey = "";
+  private contextSources = new Map<string, string>();
+  private contextExcluded = new Map<string, string>();
+  private intersection?: IntersectionObserver;
+  private inViewport = true;
+  private theme?: CSSStyleDeclaration;
+  private paintedCamera?: Camera;
+  private readonly cardKeys = new Map<string, string>();
   private editing?: { id: string; value: string };
   private composerObserver?: ResizeObserver;
   private undoBar!: HTMLElement;
@@ -74,6 +85,7 @@ export class GraphView extends ItemView {
   async onOpen() {
     const { contentEl } = this;
     contentEl.empty();
+    this.paintedCamera = undefined;
     contentEl.addClass("dendrite", "dendrite-graph-view");
     workspaceHeader(contentEl, this.plugin, "graph");
     this.listeners = new AbortController();
@@ -170,9 +182,20 @@ export class GraphView extends ItemView {
     }, { signal });
     this.observer = new ResizeObserver(() => { if (!this.camera) this.fit(); else this.schedulePaint(); });
     this.registerEvent(this.app.workspace.on("css-change", () => {
+      this.theme = undefined;
       this.version = -1;
       this.update();
     }));
+    this.intersection = new IntersectionObserver(([entry]) => {
+      this.inViewport = entry.isIntersecting;
+      if (this.inViewport) { this.update(); this.schedulePaint(); }
+      else { clearInterval(this.runTimer); this.runTimer = undefined; }
+    });
+    this.intersection.observe(this.stage);
+    this.stage.doc.addEventListener("visibilitychange", () => {
+      if (this.stage.doc.hidden) { clearInterval(this.runTimer); this.runTimer = undefined; }
+      else { this.update(); this.schedulePaint(); }
+    }, { signal });
     this.stage.addEventListener("click", event => {
       if (event.target !== this.ink || Date.now() < this.ignoreClick) return;
       const node = this.hit(event);
@@ -204,6 +227,9 @@ export class GraphView extends ItemView {
     this.unsubscribeMemory = undefined;
     this.listeners?.abort();
     this.observer?.disconnect();
+    this.intersection?.disconnect();
+    this.clearContextHighlight();
+    this.cardKeys.clear();
     for (const renderer of this.cardRenderers.values()) this.removeChild(renderer);
     this.cardRenderers.clear();
     this.nodeEls.clear();
@@ -230,17 +256,20 @@ export class GraphView extends ItemView {
   }
 
   private update() {
+    if (!this.inViewport || this.stage.doc.hidden) return;
     const controller = this.plugin.controller;
     if (!controller) {
       this.nodeTools.disabled = true;
       return;
     }
     this.unsubscribeMemory ??= this.plugin.memory?.subscribe(() => {
-      if (this.showMemory) { this.version = -1; this.update(); }
+      this.contextEpoch++;
+      if (this.showMemory) this.version = -1;
+      this.update();
     });
     this.composer?.update();
     this.detail?.update();
-    this.syncRunTimer();
+    this.refreshContextHighlight();
     if (!this.selectedId) this.selectedId = controller.selected.id;
     if (this.version === controller.graphVersion) return;
     this.version = controller.graphVersion;
@@ -258,13 +287,11 @@ export class GraphView extends ItemView {
         else this.links.set(id, [edge]);
       }
     }
-    const focused = this.scene.contains(this.stage.doc.activeElement) ? (this.stage.doc.activeElement as HTMLElement) : undefined;
     if (this.detail && !this.nodes.has(this.detail.node.id)) this.closeDetail();
-    this.scene.empty();
-    for (const renderer of this.cardRenderers.values()) this.removeChild(renderer);
-    this.cardRenderers.clear();
-    this.nodeEls.clear();
-    if (focused) this.stage.focus({ preventScroll: true });
+    for (const [id, element] of this.nodeEls) {
+      const node = this.nodes.get(id);
+      if (!node || this.cardKeys.get(id) !== this.cardKey(node)) this.removeCard(id, element);
+    }
     if (this.composer && ((!this.nodes.has(this.composer.node.id) && !this.composer.node.draft) || this.composer.branch.archived)) this.closeComposer(false);
     if (!this.camera) this.fit();
     this.schedulePaint();
@@ -498,6 +525,11 @@ export class GraphView extends ItemView {
     card.addEventListener("dblclick", event => {
       if (!(event.target as HTMLElement).closest(".dendrite-graph-card-tools,.dendrite-graph-port,.dendrite-node-rename")) this.openComposer(id);
     });
+    if (document && /\.md$/iu.test(document.path)) {
+      card.addEventListener("mouseenter", event => this.app.workspace.trigger("hover-link", {
+        event, source: "dendrite", hoverParent: this.leaf, targetEl: card, linktext: document.path, sourcePath: "",
+      }));
+    }
     const actions = card.createDiv("dendrite-graph-card-tools");
     if (document) {
       iconButton(actions, "file-text", t("documentOpen"), () => this.openDocument(document.path, !!memory));
@@ -563,11 +595,14 @@ export class GraphView extends ItemView {
       }
       const message = this.sourceMessage(node);
       if (!message) return;
+      const settings = this.composer?.draftPreview.settings;
       const branch = controller.fork(node.branch, message.id, { start: 0, end: 0 });
+      if (settings) controller.setContext(branch, settings);
       controller.setDraft(text, branch);
       this.openComposer(branch.id);
       void this.plugin.send(undefined, branch);
-    }, () => this.closeComposer());
+    }, () => this.closeComposer(), () => this.refreshContextHighlight());
+    this.refreshContextHighlight();
     this.composerObserver = new ResizeObserver(() => this.positionComposer());
     this.composerObserver.observe(this.composer.element);
     this.positionComposer();
@@ -603,8 +638,8 @@ export class GraphView extends ItemView {
   }
 
   private syncRunTimer() {
-    const clocks = this.stage.querySelectorAll<HTMLElement>(".dendrite-run-time");
-    if (!clocks.length) {
+    const clock = this.inViewport && !this.stage.doc.hidden && this.stage.querySelector(".dendrite-run-time");
+    if (!clock) {
       clearInterval(this.runTimer);
       this.runTimer = undefined;
       return;
@@ -620,6 +655,7 @@ export class GraphView extends ItemView {
     const composer = this.composer;
     if (!composer) return;
     this.composer = undefined;
+    this.clearContextHighlight();
     this.composerObserver?.disconnect();
     this.composerObserver = undefined;
     composer.dispose();
@@ -740,6 +776,18 @@ export class GraphView extends ItemView {
   private coordinate(value: number) { return Math.max(-1e9, Math.min(1e9, Math.round(value))); }
 
   private nodeActions(): MenuAction[] {
+    const actions = this.selectedNodeActions();
+    const id = this.selectedId ?? "";
+    const include = this.contextExcluded.get(id);
+    const exclude = this.contextSources.get(id);
+    if (this.composer && exclude && exclude !== "quote") actions.unshift({ icon: "eye-off", label: t("contextExcludeNode"),
+      run: () => this.composer?.exclude(exclude, true) });
+    if (this.composer && include) actions.unshift({ icon: "eye", label: t("contextIncludeNode"),
+      run: () => this.composer?.exclude(include, false) });
+    return actions;
+  }
+
+  private selectedNodeActions(): MenuAction[] {
     const node = this.selectedId && this.nodes.get(this.selectedId);
     const controller = this.plugin.controller;
     if (!node || !controller) return [];
@@ -880,9 +928,62 @@ export class GraphView extends ItemView {
       pointer.y - (y + (node.y + node.height / 2) * scale)) <= 9);
   }
 
+  private clearContextHighlight() {
+    clearTimeout(this.contextTimer);
+    this.contextGeneration++;
+    this.contextKey = "";
+    this.contextExcluded.clear();
+    this.composer?.showContext(0);
+    if (!this.contextSources.size) return;
+    this.contextSources.clear();
+    this.schedulePaint();
+  }
+
+  private refreshContextHighlight() {
+    const composer = this.composer;
+    if (!composer || !this.inViewport || this.stage.doc.hidden) return;
+    const draft = composer.draftPreview;
+    if (!draft.prompt.trim() || this.plugin.controller?.isBusy(composer.branch)) { this.clearContextHighlight(); return; }
+    const key = JSON.stringify([draft, this.plugin.controller?.graphVersion, this.contextEpoch, this.plugin.provider.id, this.plugin.model,
+      this.plugin.effort, this.plugin.codexPermission]);
+    if (key === this.contextKey) return;
+    this.contextKey = key;
+    clearTimeout(this.contextTimer);
+    const generation = ++this.contextGeneration;
+    this.contextTimer = setTimeout(() => {
+      if (!this.inViewport || this.stage.doc.hidden) { this.contextKey = ""; return; }
+      void this.plugin.preview(composer.branch, undefined, draft).then(({ graphSources, graphExcluded, plan }) => {
+        if (generation !== this.contextGeneration) return;
+        this.contextSources = plan.overflow ? new Map() : graphSources;
+        this.contextExcluded = graphExcluded;
+        composer.showContext(this.contextSources.size);
+        this.schedulePaint();
+      }).catch(() => { if (generation === this.contextGeneration) this.clearContextHighlight(); });
+    }, 300);
+  }
+
+  private cardKey(node: ConversationNode) {
+    const { branch, document, memory, message } = node;
+    const turn = node.mateId && this.nodes.get(node.mateId)?.message;
+    const answer = message?.role === "assistant" ? message : turn;
+    return JSON.stringify([node.width, node.height, node.group, branch?.title, branch?.archived, branch?.turns.length,
+      branch && this.sectionColors.get(branch.id), document?.path, memory?.title, message?.content.slice(0, 900),
+      answer && answer.role === "assistant" ? [answer.status, answer.model, answer.usage, answer.usageAttempt] : undefined]);
+  }
+
+  private removeCard(id: string, element: HTMLElement) {
+    if (element.contains(this.stage.doc.activeElement)) this.stage.focus({ preventScroll: true });
+    element.remove();
+    const renderer = this.cardRenderers.get(id);
+    if (renderer) this.removeChild(renderer);
+    this.cardRenderers.delete(id);
+    this.nodeEls.delete(id);
+    this.cardKeys.delete(id);
+  }
+
   private schedulePaint() {
     const win = this.stage.doc.defaultView;
-    if (this.frame !== undefined || !win || !this.camera) return;
+    if (this.frame !== undefined || !win || !this.camera || !this.inViewport || this.stage.doc.hidden) return;
     this.frame = win.requestAnimationFrame(() => {
       this.frame = undefined;
       this.paint();
@@ -891,7 +992,7 @@ export class GraphView extends ItemView {
 
   private paint() {
     const camera = this.camera;
-    if (!camera || !this.projection) return;
+    if (!camera || !this.projection || !this.inViewport || this.stage.doc.hidden) return;
     this.paintCamera();
     const { x, y, scale } = camera;
     const width = this.stage.clientWidth, height = this.stage.clientHeight;
@@ -908,19 +1009,14 @@ export class GraphView extends ItemView {
     }
     const detailed = scale >= 0.45 ? new Set(this.visible.slice(0, cardLimit).map(node => node.id)) : new Set<string>();
     for (const [id, el] of this.nodeEls) {
-      if (!detailed.has(id)) {
-        if (el === this.stage.doc.activeElement) this.stage.focus({ preventScroll: true });
-        el.remove();
-        const renderer = this.cardRenderers.get(id);
-        if (renderer) this.removeChild(renderer);
-        this.cardRenderers.delete(id);
-        this.nodeEls.delete(id);
-      }
+      if (!detailed.has(id)) this.removeCard(id, el);
     }
     const visible = new Map(this.visible.map(node => [node.id, node]));
     for (const id of detailed) {
       const node = visible.get(id)!;
-      const el = this.nodeEls.get(id) ?? this.makeCard(node);
+      let el = this.nodeEls.get(id);
+      if (!el) { el = this.makeCard(node); this.cardKeys.set(id, this.cardKey(node)); }
+      el.classList.toggle("is-in-context", this.contextSources.has(id));
       el.style.left = node.x + "px";
       el.style.top = node.y + "px";
       const button = el.querySelector(".dendrite-graph-node");
@@ -946,7 +1042,7 @@ export class GraphView extends ItemView {
     context.clearRect(0, 0, width, height);
     const camera = this.camera;
     const { x, y, scale } = camera;
-    const style = this.stage.doc.defaultView!.getComputedStyle(this.stage);
+    const style = this.theme ??= this.stage.win.getComputedStyle(this.stage);
     const themed = (color: string, fallback: string) => style.getPropertyValue(color).trim() || fallback;
     const muted = themed("--text-muted", "#777");
     const palette = branchPalette.map(([variable, fallback]) => themed(variable, fallback));
@@ -974,9 +1070,11 @@ export class GraphView extends ItemView {
       }
     }
     const drawn = new Set<string>();
+    const coarse = scale < 0.27 && visible.size > 400;
+    const cells = coarse ? new Set<number>() : undefined;
     for (const [id] of visible) {
       for (const edge of this.links.get(id) ?? []) {
-        if (drawn.has(edge.id)) continue;
+        if (drawn.has(edge.id) || (coarse && (edge.kind === "message" || edge.kind === "reply"))) continue;
         drawn.add(edge.id);
         const fromNode = this.nodes.get(edge.from), toNode = this.nodes.get(edge.to);
         const from = visible.get(edge.from) ?? (fromNode && this.dragPosition(fromNode));
@@ -1009,8 +1107,14 @@ export class GraphView extends ItemView {
     for (const [id, node] of visible) {
       if (detailed.has(id)) continue;
       const center = point(node);
-      const size = id === this.selectedId ? 7 : 4;
-      context.fillStyle = node.memory ? colors["memory-context"] : node.document ? colors.document : palette[(this.sectionColors.get(node.branch.id) ?? 0) % palette.length];
+      const included = this.contextSources.has(id);
+      if (cells && !included && id !== this.selectedId) {
+        const cell = Math.round(center.y / 8) * (Math.ceil(width / 8) + 32) + Math.round(center.x / 8);
+        if (cells.has(cell)) continue;
+        cells.add(cell);
+      }
+      const size = id === this.selectedId || included ? 7 : 4;
+      context.fillStyle = included ? themed("--color-green", "#59a580") : node.memory ? colors["memory-context"] : node.document ? colors.document : palette[(this.sectionColors.get(node.branch.id) ?? 0) % palette.length];
       context.beginPath();
       if (node.document) context.roundRect(center.x - size * 0.75, center.y - size, size * 1.5, size * 2, 1);
       else if (!node.message) context.rect(center.x - size, center.y - size, 2 * size, 2 * size);
@@ -1109,7 +1213,8 @@ export class GraphView extends ItemView {
 
   private paintCamera() {
     const camera = this.camera;
-    if (!camera) return;
+    if (!camera || camera === this.paintedCamera) return;
+    this.paintedCamera = camera;
     this.scene.style.transform = `translate(${camera.x}px, ${camera.y}px) scale(${camera.scale})`;
     const step = Math.max(16, 24 * camera.scale);
     this.stage.style.backgroundSize = step + "px " + step + "px";

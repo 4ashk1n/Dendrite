@@ -12,6 +12,7 @@ export class GraphMinimap {
   private scale = 1;
   private offset: Point = { x: 0, y: 0 };
   private available = false;
+  private viewportKey = "";
 
   constructor(private readonly root: HTMLButtonElement, pan: (point: Point) => void, signal: AbortSignal) {
     labelAction(root, t("graphMinimap"));
@@ -45,6 +46,7 @@ export class GraphMinimap {
   }
 
   update(nodes: ConversationNode[]) {
+    this.viewportKey = "";
     const ctx = this.surface.getContext("2d");
     if (!ctx) return;
     ctx.clearRect(0, 0, miniWidth, miniHeight);
@@ -74,6 +76,9 @@ export class GraphMinimap {
   }
 
   move(camera: Camera, width: number, height: number) {
+    const key = [camera.x, camera.y, camera.scale, width, height].join(":");
+    if (key === this.viewportKey) return;
+    this.viewportKey = key;
     const left = this.offset.x - camera.x / camera.scale * this.scale;
     const top = this.offset.y - camera.y / camera.scale * this.scale;
     const right = left + width / camera.scale * this.scale;

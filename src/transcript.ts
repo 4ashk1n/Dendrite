@@ -9,7 +9,6 @@ import { t } from "./i18n.ts";
 import type Dendrite from "./main.ts";
 import { safeMarkdown } from "./markdown.ts";
 import { ContextInspector } from "./context-view.ts";
-import { defaultContext } from "./context-types.ts";
 import { renderMessageTokens } from "./message-tokens.ts";
 import { RewriteDialog } from "./rewrite-view.ts";
 import { iconButton, labelAction, menuButton } from "./ui.ts";
@@ -87,12 +86,10 @@ export class Transcript extends Component {
     const left = commands.createDiv("dendrite-composer-group");
     const options = { signal: this.listeners.signal };
     this.tools = menuButton(left, "plus", t("composerTools"), () => [
-      { icon: "sliders-horizontal", label: t("contextInspector") + " · " + t((branch.context ?? defaultContext).mode),
-        description: t("contextEditHint"), run: () => this.openInspector() },
       { icon: "paperclip", label: t("pinNote"), description: t("pinHint"), run: () => this.openInspector(true) },
     ], options);
     this.rewrite = iconButton(left, "wand-sparkles", t("rewrite"), () => plugin.showModal(new RewriteDialog(plugin, branch, this.rewrite)));
-    this.model = menuButton(left, "chevron-down", t("model"), () => this.modelActions(), { ...options, text: true, cls: "dendrite-model-chip" });
+    this.model = iconButton(left, "sliders-horizontal", t("requestSettings"), () => this.openInspector(), { text: true, cls: "dendrite-model-chip" });
     this.send = commands.createEl("button", { attr: { type: "submit" }, cls: "dendrite-action dendrite-send" });
 
     const signal = this.listeners.signal;
@@ -129,17 +126,7 @@ export class Transcript extends Component {
     if (pin) inspector.pickNote();
   }
 
-  private modelActions(): MenuAction[] {
-    const { provider, models, model, providerBusy } = this.plugin;
-    const actions: MenuAction[] = provider.capabilities().modelSelection && models.length
-      ? models.map(item => ({ icon: "cpu", label: item.label, description: t("modelChoice"),
-        checked: model === item.id, disabled: providerBusy, run: () => this.plugin.selectModel(item.id) }))
-      : [{ icon: "cpu", label: this.plugin.providerName(), description: t(provider.id === "mock" ? "mockHint" : "auth"),
-        disabled: true, run: () => {} }];
-    actions.push({ icon: "settings-2", label: t("modelSettings"), description: t("modelSettingsHint"),
-      run: () => this.plugin.showModelSettings() });
-    return actions;
-  }
+
 
   onload() {
     this.update();
@@ -200,7 +187,7 @@ export class Transcript extends Component {
     const caption = this.model.querySelector(".dendrite-action-text");
     if (caption?.textContent !== modelName) {
       caption?.setText(modelName);
-      labelAction(this.model, t("model") + " · " + modelName);
+      labelAction(this.model, t("requestSettings") + " · " + modelName);
     }
     this.empty.hidden = !!(branch.turns.length || branch.merges.length);
 

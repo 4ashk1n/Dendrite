@@ -127,7 +127,7 @@ export function makeAnchor(message: Message, start = 0, end = message.content.le
 export function validContext(value: unknown): value is ContextSettings {
   const { mode, budget, reserve, folders, pins, excluded } = record(value);
   return modes.some(item => item === mode) && count(budget) && budget <= contextLimits.budget
-    && count(reserve) && reserve < budget
+    && count(reserve) && reserve <= contextLimits.budget && (budget === 0 || reserve < budget)
     && Array.isArray(folders) && folders.length <= contextLimits.folders
     && folders.every(path => typeof path === "string" && scopedPath(path))
     && Array.isArray(pins) && pins.length <= contextLimits.pins && pins.every(candidate => {

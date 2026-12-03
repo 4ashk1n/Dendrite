@@ -1,13 +1,13 @@
 import { lstat, realpath } from "node:fs/promises";
 import { join } from "node:path";
-import { getFrontMatterInfo, parseYaml, stringifyYaml, TFile, TFolder } from "obsidian";
+import { getFrontMatterInfo, parseYaml, stringifyYaml, TFile } from "obsidian";
 import type { App } from "obsidian";
 import type { ContextSource } from "./context.ts";
 import { contextLimits, inside, scopedPath } from "./context-types.ts";
 import type { ContextSettings } from "./context-types.ts";
 import { record } from "./domain.ts";
-import { allowedMemoryTags, approvedFolders, findConcepts, isApproved, memoryHeader, memoryTags, movedPath, newMemory,
-  normalizeTerm, rankMetadata, readMemoryHeader, terms } from "./memory.ts";
+import { allowedMemoryTags, approvedFolders, findConcepts, memoryHeader, memoryTags, movedPath, newMemory,
+  normalizeTerm, readMemoryHeader, terms } from "./memory.ts";
 import type { MemoryDraft, MemoryEntry, MemoryRecord, MemorySuggestion, SourceRef } from "./memory.ts";
 
 export type MemoryEdit = { draft: MemoryDraft; raw?: string };
@@ -16,22 +16,17 @@ export const memorySourceId = (id: string) => "memory:" + id;
 
 export class MemoryVault {
   readonly folder: string;
-  private readonly agentFolder: string;
   private readonly changes = new Set<() => void>();
   private readonly recent = new Map<string, MemoryEntry>();
+  private recordsCache?: MemoryRecord[];
   private writes: Promise<unknown> = Promise.resolve();
 
   private readonly sharedFolder: string;
-  private readonly spacesFolder: string;
-  private readonly sharedAgentFolder: string;
 
-  constructor(private readonly app: App, private readonly base: string, private readonly activeFolder: string,
-    private readonly rootFolder = activeFolder, private readonly spaceId?: string) {
+  constructor(private readonly app: App, private readonly base: string, activeFolder: string,
+    rootFolder = activeFolder, private readonly spaceId?: string) {
     this.folder = activeFolder + "/Memory";
     this.sharedFolder = rootFolder + "/Memory";
-    this.spacesFolder = rootFolder + "/Spaces";
-    this.sharedAgentFolder = rootFolder + "/Agent";
-    this.agentFolder = activeFolder + "/Agent";
   }
 
   subscribe(listener: () => void) {
@@ -39,7 +34,10 @@ export class MemoryVault {
     return () => this.changes.delete(listener);
   }
 
-  notify() { for (const listener of this.changes) listener(); }
+  notify() {
+    this.recordsCache = undefined;
+    for (const listener of this.changes) listener();
+  }
 
   whenIdle() { return this.writes; }
 
@@ -64,6 +62,7 @@ export class MemoryVault {
   }
 
   records(): MemoryRecord[] {
+    if (this.recordsCache) return this.recordsCache;
     const own = this.app.vault.getFolderByPath(this.folder)?.children ?? [];
     const shared = this.sharedFolder === this.folder ? [] : this.app.vault.getFolderByPath(this.sharedFolder)?.children ?? [];
     const results: MemoryRecord[] = [];
@@ -75,7 +74,7 @@ export class MemoryVault {
       counts.set(info.id, (counts.get(info.id) ?? 0) + 1);
       results.push({ ...info, path: file.path });
     }
-    return results.filter(item => counts.get(item.id) === 1).sort((a, b) => a.title.localeCompare(b.title));
+    return this.recordsCache = results.filter(item => counts.get(item.id) === 1).sort((a, b) => a.title.localeCompare(b.title));
   }
 
   graphRecords(): MemoryRecord[] {
@@ -138,6 +137,14 @@ export class MemoryVault {
     return this.serial(() => this.persist(edit));
   }
 
+  ensureProject(id: string | undefined, title: string) {
+    return this.serial(async () => {
+      const projects = this.records().filter(note => note.kind === "project");
+      return projects.find(note => note.id === id) ?? projects.find(note => normalizeTerm(note.title) === normalizeTerm(title))
+        ?? projects[0] ?? this.persist({ draft: newMemory("project", title) });
+    });
+  }
+
   appendProject(projectId: string | undefined, fallbackTitle: string, content: string, source: SourceRef): Promise<MemoryRecord> {
     return this.serial(async () => {
       const project = this.findProject(projectId, fallbackTitle);
@@ -195,20 +202,10 @@ export class MemoryVault {
     });
   }
 
-  folders(settings: ContextSettings, projectId?: string) {
-    const projectFolders = projectId ? this.byId(projectId)?.folders ?? [] : [];
-    return [...new Set([...settings.folders, ...projectFolders])];
-  }
-
-  noteChoices(settings: ContextSettings, projectId?: string) {
-    return this.metadataIn(this.folders(settings, projectId)).map(item => item.path);
-  }
-
   async contextSources(prompt: string, settings: ContextSettings, projectId?: string): Promise<ContextSource[]> {
     if (settings.mode === "isolated" || settings.mode === "minimal") return [];
     const entries = this.records();
     const byId = new Map(entries.map(item => [item.id, item]));
-    const folders = this.folders(settings, projectId);
     const readers = new Map<string, () => Promise<ContextSource>>();
     const schedule = (kind: ContextSource["kind"], id: string, label: string, read?: () => Promise<string>) => {
       if (readers.has(id)) return;
@@ -228,12 +225,12 @@ export class MemoryVault {
       if (entry) managed("pin", entry);
       else if (pin.memoryId) schedule("pin", memorySourceId(pin.memoryId), pin.path);
       else schedule("pin", externalNoteId(pin.path), pin.path,
-        isApproved(pin.path, folders) ? () => this.importNote(pin.path) : undefined);
+        () => this.importNote(pin.path));
     }
     if (settings.mode === "smart" || settings.mode === "linked") {
       for (const entry of entries.filter(item => item.kind === "global").slice(0, 8)) managed("global", entry);
     }
-    if (settings.mode === "smart") {
+    if (settings.mode === "smart" || settings.mode === "linked") {
       const query = new Set(terms(prompt).filter(word => word.length > 2));
       for (const entry of entries.filter(item => item.kind === "project" && item.id === projectId)) managed("project", entry);
       const tags = (projectId ? byId.get(projectId)?.tags : undefined) ?? [];
@@ -241,47 +238,10 @@ export class MemoryVault {
         && [item.title, ...allowedMemoryTags(item.tags, tags)].flatMap(terms).some(word => query.has(word))).slice(0, 5)) {
         managed("project", entry);
       }
-      for (const note of rankMetadata(prompt, this.metadataIn(folders), folders)) {
-        if (!entries.some(entry => entry.path === note.path)) schedule("retrieved", externalNoteId(note.path), note.path,
-          () => this.importNote(note.path));
-      }
     }
     const results: ContextSource[] = [];
     for (const read of readers.values()) results.push(await read());
     return results;
-  }
-
-  private metadataIn(folders: string[]) {
-    const files = [];
-    const todo = [...folders].reverse();
-    const visited = new Set<string>();
-    const paths = new Set<string>();
-    while (todo.length && visited.size < 1_000 && files.length < contextLimits.candidates) {
-      const path = todo.pop()!;
-      if (visited.has(path)) continue;
-      visited.add(path);
-      if (path === this.agentFolder || inside(path, this.agentFolder)
-        || path === this.sharedAgentFolder || inside(path, this.sharedAgentFolder)) continue;
-      if (path === this.spacesFolder || inside(path, this.spacesFolder) &&
-        path !== this.activeFolder && !inside(path, this.activeFolder)) continue;
-      if (this.activeFolder !== this.rootFolder && [this.sharedFolder, this.rootFolder + "/Sources"].some(folder =>
-        path === folder || inside(path, folder))) continue;
-      const folder = this.app.vault.getFolderByPath(path);
-      for (const item of folder?.children ?? []) {
-        if (item.path === this.agentFolder) continue;
-        if (item instanceof TFolder && isApproved(item.path, folders)) todo.push(item.path);
-        if (!(item instanceof TFile) || item.extension !== "md" || !isApproved(item.path, folders) || paths.has(item.path)) continue;
-        paths.add(item.path);
-        const metadata = this.app.metadataCache.getFileCache(item);
-        const aliases: unknown = metadata?.frontmatter?.aliases;
-        const title: unknown = metadata?.frontmatter?.title;
-        files.push({ path: item.path, keywords: [item.basename, item.path, typeof title === "string" ? title : "",
-          ...(Array.isArray(aliases) ? aliases.filter(value => typeof value === "string") : typeof aliases === "string" ? [aliases] : []),
-          ...(metadata?.tags ?? []).map(value => value.tag), ...(metadata?.links ?? []).map(value => value.link)] });
-        if (files.length === contextLimits.candidates) break;
-      }
-    }
-    return files;
   }
 
   private wikiLink(entry: MemoryRecord) {
