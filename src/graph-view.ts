@@ -14,7 +14,7 @@ import { runningBadge, updateRunTime } from "./generation-ui.ts";
 import { GraphDetail } from "./graph-detail.ts";
 import { GraphComposer } from "./graph-composer.ts";
 import { GraphMinimap } from "./graph-minimap.ts";
-import { conversationGraph, documentTitle, draftNodeId, edgeCurve, graphBounds, graphNodeHue, graphTitleHeight, GraphViewport, headerWidth, isContextEdge, nodeHeight, nodeWidth } from "./graph.ts";
+import { conversationGraph, documentTitle, draftNodeId, edgeCurve, graphBounds, graphNodeHue, graphTitleHeight, GraphViewport, headerWidth, isContextEdge, nextMessagePlacement, nodeHeight, nodeWidth } from "./graph.ts";
 import type { ConversationEdge, ConversationNode } from "./graph.ts";
 import { renderMessageTokens } from "./message-tokens.ts";
 import { markdownLabel, safeMarkdown } from "./markdown.ts";
@@ -1011,19 +1011,30 @@ export class GraphView extends ItemView {
     this.schedulePaint();
   }
 
+  nextMessagePosition(branchId: string) {
+    if (this.version !== this.plugin.controller?.graphVersion) return;
+    return this.nextPlacement(branchId)?.position;
+  }
+
+  private nextPlacement(branchId: string) {
+    if (!this.index) return;
+    return nextMessagePlacement(this.projection?.sections.get(branchId), this.index);
+  }
+
   private placeFutureNode(scale: number) {
     const id = this.futureBranchId;
-    const point = id ? this.projection?.nextMessages.get(id) : undefined;
-    this.futureNode.hidden = !point;
-    if (!point || !id) return;
-    const header = this.nodes.get(id);
-    const dragged = header && this.dragPosition(header);
-    const x = point.x + (header && dragged ? dragged.x - header.x : 0);
-    const y = point.y + (header && dragged ? dragged.y - header.y : 0);
+    const placement = id ? this.nextPlacement(id) : undefined;
+    this.futureNode.hidden = !placement;
+    if (!placement || !id) return;
+    const { source, position } = placement;
+    const from = this.dragPosition(source);
+    const x = position.x + from.x - source.x;
+    const y = position.y + from.y - source.y;
     this.futureNode.style.left = x + "px";
     this.futureNode.style.top = y + "px";
     this.futureNode.dataset.branchId = id;
     this.futureNode.style.borderWidth = Math.max(2.5, Math.min(8, 2 / scale)) + "px";
+    return { from, to: { x, y, width: nodeWidth, height: nodeHeight }, draftId: draftNodeId(id) };
   }
 
   private clearContextHighlight() {
@@ -1131,7 +1142,7 @@ export class GraphView extends ItemView {
     this.paintCamera();
     const { x, y, scale } = camera;
     this.stage.classList.toggle("has-context-selection", this.contextReady);
-    this.placeFutureNode(scale);
+    const future = this.placeFutureNode(scale);
     const margin = panMargin + 32;
     const cardLimit = 72;
     this.visible = this.index?.query((-margin - x) / scale, (-margin - y) / scale,
@@ -1171,7 +1182,7 @@ export class GraphView extends ItemView {
       el.classList.toggle("is-link-target", this.connection?.target === id);
     }
     this.nodeTools.disabled = !this.selectedId || !this.nodes.has(this.selectedId);
-    this.paintInk(width + 2 * panMargin, height + 2 * panMargin, visible, detailed);
+    this.paintInk(width + 2 * panMargin, height + 2 * panMargin, visible, detailed, future);
     this.raster = { ...camera, width, height };
     this.minimap.move(camera, width, height);
     this.positionComposer();
@@ -1180,7 +1191,8 @@ export class GraphView extends ItemView {
     this.syncRunTimer();
   }
 
-  private paintInk(width: number, height: number, visible: Map<string, ConversationNode>, detailed: Set<string>) {
+  private paintInk(width: number, height: number, visible: Map<string, ConversationNode>, detailed: Set<string>,
+    future?: ReturnType<GraphView["placeFutureNode"]>) {
     const context = this.ink.getContext("2d");
     if (!context || !width || !height || !this.camera) return;
     const ratio = Math.min(1.5, this.stage.doc.defaultView?.devicePixelRatio ?? 1);
@@ -1229,8 +1241,9 @@ export class GraphView extends ItemView {
         const fromNode = this.nodes.get(edge.from), toNode = this.nodes.get(edge.to);
         const from = visible.get(edge.from) ?? (fromNode && this.dragPosition(fromNode));
         const to = visible.get(edge.to) ?? (toNode && this.dragPosition(toNode));
-        if (!from || !to) continue;
-        const curve = edgeCurve(from, to, detailed.has(from.id), detailed.has(to.id), scale);
+        if (!from || !to || (future?.draftId === to.id && edge.kind === "message")) continue;
+        const target = future?.draftId === to.id ? future.to : to;
+        const curve = edgeCurve(from, target, detailed.has(from.id), target !== to || detailed.has(to.id), scale);
         const screen = (p: Point) => ({ x: x + p.x * scale, y: y + p.y * scale });
         const first = screen(curve.first), last = screen(curve.last), a = screen(curve.controlA), b = screen(curve.controlB);
         const { normal } = curve;
@@ -1245,7 +1258,7 @@ export class GraphView extends ItemView {
         context.moveTo(first.x, first.y);
         context.bezierCurveTo(a.x, a.y, b.x, b.y, last.x, last.y);
         context.stroke();
-        if (scale >= 0.45 && detailed.has(to.id)) {
+        if (scale >= 0.45 && (target !== to || detailed.has(to.id))) {
           const size = 4;
           context.fillStyle = context.strokeStyle;
           context.beginPath();
@@ -1282,6 +1295,23 @@ export class GraphView extends ItemView {
       context.fill();
     }
     context.globalAlpha = 1;
+    if (future) {
+      const { first, last, controlA, controlB, normal } = edgeCurve(future.from, future.to, detailed.has(future.from.id), true, scale);
+      const to = { x: x + last.x * scale, y: y + last.y * scale };
+      context.strokeStyle = nodeColor(future.from);
+      context.fillStyle = context.strokeStyle;
+      context.setLineDash([5, 4]);
+      context.beginPath();
+      context.moveTo(x + first.x * scale, y + first.y * scale);
+      context.bezierCurveTo(x + controlA.x * scale, y + controlA.y * scale, x + controlB.x * scale, y + controlB.y * scale, to.x, to.y);
+      context.stroke();
+      context.setLineDash([]);
+      context.beginPath();
+      context.moveTo(to.x, to.y);
+      context.lineTo(to.x - normal.x * 8 - normal.y * 4, to.y - normal.y * 8 + normal.x * 4);
+      context.lineTo(to.x - normal.x * 8 + normal.y * 4, to.y - normal.y * 8 - normal.x * 4);
+      context.fill();
+    }
     const source = this.connection && this.nodes.get(this.connection.source);
     const end = this.connection?.pointer;
     if (source && end) {

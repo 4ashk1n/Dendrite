@@ -161,13 +161,30 @@ export class GraphViewport {
 export const draftNodeId = (branchId: string) => "draft-" + branchId;
 export const pairGap = 100;
 
+export function nextMessagePlacement(section: ConversationChatNode[] | undefined, index: GraphViewport) {
+  const tail = section?.at(-1);
+  const source = tail?.draft ? section?.at(-2) : tail;
+  if (!source) return;
+  const { x } = source;
+  const gap = source.message ? 46 : 24;
+  let y = source.y + source.height + gap;
+  const limit = 1e9 - pairGap;
+  while (y <= limit) {
+    const obstacles = index.query(x - 12, y - 12, x + nodeWidth + 12, y + pairGap + nodeHeight + 12)
+      .filter(node => !node.draft);
+    if (!obstacles.length) return { source, position: { x, y } };
+    y = obstacles.reduce((bottom, node) => Math.max(bottom, node.y + node.height + 13), y);
+  }
+  return { source, position: { x, y: limit } };
+}
+
 export function conversationGraph(chat: Chat, showArchived = false, memory: MemoryRecord[] = [], measure?: TitleMeasure) {
   const base = graphProjection(chat);
   const nodes: ConversationNode[] = [];
   const edges: ConversationEdge[] = [];
   const points = new Map<string, Point>();
   const sections = new Map<string, ConversationChatNode[]>();
-  const nextMessages = new Map<string, Point>();
+
   const children = new Map<string | undefined, GraphNode[]>();
   for (const node of base.nodes) {
     const siblings = children.get(node.branch.parentId) ?? [];
@@ -208,7 +225,6 @@ export function conversationGraph(chat: Chat, showArchived = false, memory: Memo
       }
     }
     const next = { x: header.x, y: header.y + turnY(branch.turns.length) };
-    if (!branch.archived) nextMessages.set(branch.id, next);
     if (!showArchived && (branch.archived || (branch.id === chat.conversation.rootBranchId && chat.ui.hideRootOnGraph))) continue;
     if (branch.merges.some(merge => merge.nextTurn && merge.afterTurns === branch.turns.length)) {
       const id = draftNodeId(branch.id);
@@ -272,10 +288,18 @@ export function conversationGraph(chat: Chat, showArchived = false, memory: Memo
       edges.push({ id: "memory-context-" + from + "-" + branch.id, from, to: branch.id, kind: "memory-context", detached });
     }
   }
+  const pending = nodes.filter(node => node.draft);
+  if (pending.length) {
+    const index = new GraphViewport(nodes);
+    for (const node of pending) {
+      const placement = node.branch && nextMessagePlacement(sections.get(node.branch.id), index);
+      if (placement) Object.assign(node, placement.position);
+    }
+  }
   const ids = new Set(nodes.map(node => node.id));
   const groups = new Set(nodes.flatMap(node => node.group ? [node.group] : []));
   return { nodes, edges: edges.filter(edge => ids.has(edge.from) && ids.has(edge.to)),
-    groups: base.groups.filter(group => groups.has(group.label)), sections, nextMessages };
+    groups: base.groups.filter(group => groups.has(group.label)), sections };
 }
 
 export function graphBounds(nodes: Iterable<Pick<GraphNode, "x" | "y" | "width" | "height">>) {

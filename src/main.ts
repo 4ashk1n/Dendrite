@@ -18,7 +18,7 @@ import type { CodexPermission, Effort, Model, Provider } from "./provider.ts";
 import { ChatStore, folderParts } from "./storage.ts";
 import { ChatView, viewType } from "./view.ts";
 import { GraphView, graphViewType } from "./graph-view.ts";
-import { canvasProjection } from "./graph.ts";
+import { canvasProjection, conversationGraph, GraphViewport, nextMessagePlacement } from "./graph.ts";
 import { messagesAfterFork, resolveHistory } from "./branches.ts";
 import { buildContext, contextInstructions, estimate } from "./context.ts";
 import type { PreparedContext } from "./context.ts";
@@ -681,8 +681,9 @@ export default class Dendrite extends Plugin {
     const controller = this.controller;
     const project = controller?.chat.conversation.projectId;
     let suggestion: MemorySuggestion | undefined;
+    const position = controller && this.nextMessagePosition(branch, controller);
     const sending = controller?.send(provider, preview.request.model, retry, branch, preview.request,
-      proposal => { suggestion = memorySuggestion(proposal); });
+      proposal => { suggestion = memorySuggestion(proposal); }, position);
     onStart?.();
     const turn = await sending;
     if (turn?.assistant.status === "complete" && controller && project && preview.request.autoProjectMemory
@@ -699,6 +700,17 @@ export default class Dendrite extends Plugin {
       this.notify();
     }
     return !!turn;
+  }
+
+  private nextMessagePosition(branch: Branch, controller: ChatController) {
+    for (const leaf of this.app.workspace.getLeavesOfType(graphViewType)) {
+      if (leaf.view instanceof GraphView) {
+        const point = leaf.view.nextMessagePosition(branch.id);
+        if (point) return point;
+      }
+    }
+    const graph = conversationGraph(controller.chat, true, this.memory?.graphRecords());
+    return nextMessagePlacement(graph.sections.get(branch.id), new GraphViewport(graph.nodes))?.position;
   }
 
   async rememberReply(branch: Branch, turn: Turn) {

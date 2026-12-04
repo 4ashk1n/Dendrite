@@ -9,7 +9,7 @@ import { forkBranch, lineage, mergeSnapshot, resolveMessages, visiblePages, reso
 import { ChatController } from "../src/controller.ts";
 import { makeAnchor, newChat, parseChat } from "../src/domain.ts";
 import type { Branch, Turn } from "../src/domain.ts";
-import { canvasProjection, conversationGraph, draftNodeId, edgeCurve, graphProjection, GraphViewport, headerHeight, headerWidth, pairGap, isContextEdge } from "../src/graph.ts";
+import { canvasProjection, conversationGraph, draftNodeId, edgeCurve, graphProjection, GraphViewport, headerHeight, headerWidth, pairGap, isContextEdge, nextMessagePlacement, nodeHeight } from "../src/graph.ts";
 import { MockProvider } from "../src/provider.ts";
 import type { Request, StreamEvent } from "../src/provider.ts";
 import { ChatStore } from "../src/storage.ts";
@@ -406,9 +406,22 @@ test("the next-message outline uses the future turn coordinates without creating
   chat.ui.nodes[root.id] = { x: 250, y: 90 };
   addTurn(root, "First", "Reply");
   const before = conversationGraph(chat);
-  const point = before.nextMessages.get(root.id)!;
+  const point = nextMessagePlacement(before.sections.get(root.id), new GraphViewport(before.nodes))!.position;
   assert.equal(before.nodes.some(node => node.x === point.x && node.y === point.y), false);
   const turn = addTurn(root, "Next", "Reply");
   const actual = conversationGraph(chat).nodes.find(node => node.id === turn.user.id);
   assert.deepEqual({ x: actual?.x, y: actual?.y }, point);
+});
+
+test("continuations follow a moved reply and leave room for the whole next pair", () => {
+  const chat = newChat();
+  const root = chat.branches[0];
+  const earlier = addTurn(root, "First", "Earlier reply");
+  const latest = addTurn(root, "Second", "Moved reply");
+  chat.ui.messageNodes = { [earlier.user.id]: { x: 510, y: 400 }, [latest.user.id]: { x: 510, y: 40 } };
+  const graph = conversationGraph(chat);
+  const placement = nextMessagePlacement(graph.sections.get(root.id), new GraphViewport(graph.nodes))!;
+  assert.equal(placement.source.id, latest.assistant.id);
+  assert.equal(placement.position.x, 510);
+  assert.ok(placement.position.y >= 500 + nodeHeight + 12);
 });

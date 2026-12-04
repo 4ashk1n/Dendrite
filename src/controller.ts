@@ -369,7 +369,7 @@ export class ChatController {
   }
 
   async send(provider: Provider, model: string, retry?: Turn, branch = this.root, prepared?: Request,
-    onProjectMemory?: (suggestion: MemorySuggestion) => void) {
+    onProjectMemory?: (suggestion: MemorySuggestion) => void, position?: Point) {
     if (!this.canStart(branch)) return;
     const original = retry && branch.turns.includes(retry) && retry.assistant.status !== "complete"
       ? retry : undefined;
@@ -394,6 +394,7 @@ export class ChatController {
     const answer = turn.assistant;
     this.active.set(branch.id, { abort: active, done });
     branch.turns.push(turn);
+    if (position) (this.chat.ui.messageNodes ??= {})[turn.user.id] = position;
     this.graphVersion++;
     if (!original) branch.draft = "";
     this.notify();
