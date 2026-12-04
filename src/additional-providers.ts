@@ -170,7 +170,7 @@ export class CodexProvider implements Provider {
     const lines = createInterface({ input: client.stdout, crlfDelay: Infinity });
     const send = (packet: object) => client.stdin.write(JSON.stringify(packet) + "\n");
     try {
-      send({ id: 1, method: "initialize", params: { clientInfo: { name: "dendrite", title: "Dendrite", version: "0.6.0" } } });
+      send({ id: 1, method: "initialize", params: { clientInfo: { name: "dendrite", title: "Dendrite", version: "0.6.1" } } });
       for await (const line of lines) {
         if (scoped.aborted) break;
         const response = record(JSON.parse(line));

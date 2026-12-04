@@ -1,4 +1,4 @@
-# Dendrite
+# Dendrite - Branching AI Chat
 
 Branch AI conversations, connect documents and notes as context, and build Markdown project memory in Obsidian.
 
@@ -21,10 +21,16 @@ Branch AI conversations, connect documents and notes as context, and build Markd
 ## Install or update
 
 1. Download `manifest.json`, `main.js`, and `styles.css` from the [latest GitHub release](https://github.com/4ashk1n/Dendrite/releases/latest).
-2. Place the three files in `.obsidian/plugins/dendrite/` inside your vault, then enable **Dendrite** under **Settings → Community plugins**.
+2. Place the three files in `.obsidian/plugins/dendrite-chat/` inside your vault, then enable **Dendrite - Branching AI Chat** under **Settings → Community plugins**.
 3. Open **Dendrite** from the command palette. Choose **Mock** to try chat and branching offline.
 
 For a manual install, replace the same three files and reload the plugin to update. Once Dendrite is listed in the Obsidian Community directory, use **Settings → Community plugins → Check for updates → Update**. The plugin follows Obsidian’s language, with Russian for Russian and English for other locales.
+
+### Upgrade from Dendrite 0.6.0
+
+Disable your existing copy of Dendrite from `4ashk1n/Dendrite` and close the vault. Create the new `.obsidian/plugins/dendrite-chat/` folder, copy `data.json` from `.obsidian/plugins/dendrite/` if present, then put the three release files in the new folder. Reopen the vault and enable **Dendrite - Branching AI Chat**. Keep your existing vault data folder (normally `Dendrite/`) in place. It contains your chats, project notes, and sources.
+
+If you installed 0.6.0 through BRAT, remove its old tracking entry and add `4ashk1n/Dendrite` again after transferring the settings.
 
 ## Providers, privacy, and permissions
 
@@ -68,9 +74,15 @@ Dendrite — ветвящиеся диалоги, документы в конт
 
 ### Установка и обновление
 
-Нужен настольный Obsidian 1.11.4 или новее. Скачайте `manifest.json`, `main.js` и `styles.css` из [последнего релиза](https://github.com/4ashk1n/Dendrite/releases/latest), скопируйте их в `.obsidian/plugins/dendrite/` и включите **Dendrite** в разделе сторонних плагинов. Откройте **Dendrite** через палитру команд и выберите **Mock**, чтобы проверить чат и граф без подключения к модели.
+Нужен настольный Obsidian 1.11.4 или новее. Скачайте `manifest.json`, `main.js` и `styles.css` из [последнего релиза](https://github.com/4ashk1n/Dendrite/releases/latest), скопируйте их в `.obsidian/plugins/dendrite-chat/` и включите **Dendrite - Branching AI Chat** в разделе сторонних плагинов. Откройте **Dendrite** через палитру команд и выберите **Mock**, чтобы проверить чат и граф без подключения к модели.
 
 Для обновления ручной установки замените эти три файла и перезагрузите плагин. После публикации в каталоге проверять и устанавливать обновления можно в разделе **Настройки → Сторонние плагины**. Язык интерфейса следует языку Obsidian: русский для русского, английский для остальных.
+
+### Переход с Dendrite 0.6.0
+
+Отключите старую установку из `4ashk1n/Dendrite` и закройте хранилище. Создайте папку `.obsidian/plugins/dendrite-chat/`, скопируйте в неё `data.json` из `.obsidian/plugins/dendrite/`, если он есть, и добавьте три файла нового релиза. Откройте хранилище и включите **Dendrite - Branching AI Chat**. Оставьте папку данных (обычно `Dendrite/`) на месте, в ней находятся чаты, заметки и источники.
+
+Если вы ставили 0.6.0 через BRAT, уберите старую запись из списка отслеживания и добавьте `4ashk1n/Dendrite` снова после переноса настроек.
 
 ### Провайдеры, данные и доступ к файлам
 

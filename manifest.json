@@ -1,7 +1,7 @@
 {
-  "id": "dendrite",
-  "name": "Dendrite",
-  "version": "0.6.0",
+  "id": "dendrite-chat",
+  "name": "Dendrite - Branching AI Chat",
+  "version": "0.6.1",
   "minAppVersion": "1.11.4",
   "description": "Branch chats, maintain Markdown knowledge, and inspect the context sent to your model.",
   "author": "4ashk1n and Dendrite contributors",
