@@ -150,6 +150,7 @@ export function buildContext(input: {
   }
 
   if (pathEnabled) {
+    let olderHistoryOutOfBudget = false;
     for (let index = path.length - 1; index >= 0; index--) {
       const item = path[index];
       if (summarized.has(item.id)) {
@@ -158,7 +159,12 @@ export function buildContext(input: {
       }
       const hasQuote = quote?.reason === "included" && eligibleHistory[index].messages.some(message => message.id === input.quote?.messageId
         && message.content.slice(input.quote.start, input.quote.end) === input.quote.quote);
+      if (olderHistoryOutOfBudget && item.kind === "history" && !excluded.has(item.id)) {
+        item.reason = "budget";
+        continue;
+      }
       if (include(item, hasQuote ? quote.tokens : 0) && hasQuote) quote.reason = "duplicate";
+      if (item.kind === "history" && item.reason === "budget") olderHistoryOutOfBudget = true;
     }
   }
   for (const item of memory) {

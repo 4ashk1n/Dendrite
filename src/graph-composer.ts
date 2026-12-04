@@ -1,13 +1,14 @@
 import { Component, MarkdownRenderer, setIcon } from "obsidian";
 import { ChatDocuments } from "./chat-documents.ts";
 import { defaultContext } from "./context-types.ts";
-import type { ContextSettings } from "./context-types.ts";
+import type { ContextSettings, Summary } from "./context-types.ts";
 import { ContextInspector } from "./context-view.ts";
 import type { ChatController } from "./controller.ts";
 import type { Branch, Point } from "./domain.ts";
 import type { ConversationChatNode } from "./graph.ts";
 import { t } from "./i18n.ts";
 import type Dendrite from "./main.ts";
+import { StreamReveal } from "./stream-reveal.ts";
 import { safeMarkdown } from "./markdown.ts";
 import { iconButton, labelAction, menuButton } from "./ui.ts";
 
@@ -24,7 +25,9 @@ export class GraphComposer {
   private shown = "";
   private isMarkdown = false;
   private renderer?: Component;
+  private reveal?: StreamReveal;
   private override?: ContextSettings;
+  private summary?: Summary;
   private readonly forkSettings = {
     get: () => this.draftPreview,
     save: (settings: ContextSettings) => { this.override = settings; this.contextChanged(); },
@@ -89,7 +92,12 @@ export class GraphComposer {
   get branch(): Branch { return this.node.branch; }
   get draftPreview() {
     const settings = this.forks ? this.override ?? { ...(this.branch.context ?? defaultContext), pins: [], excluded: [] } : this.branch.context;
-    return { prompt: this.input.value, ...(this.forks ? { fork: this.node.message?.id } : {}), settings };
+    return { prompt: this.input.value, ...(this.forks ? { fork: this.node.message?.id, summary: this.summary } : {}), settings };
+  }
+  saveSummary(summary: Summary | undefined, useSmart: boolean) {
+    this.summary = summary;
+    if (useSmart) this.override = { ...(this.draftPreview.settings ?? defaultContext), mode: "smart" };
+    this.contextChanged();
   }
   exclude(id: string, value: boolean) {
     const settings = this.draftPreview.settings ?? defaultContext;
@@ -132,10 +140,17 @@ export class GraphComposer {
     const position = () => { this.preview.scrollTop = follow ? this.preview.scrollHeight : top; };
     this.renderer?.unload();
     this.renderer = undefined;
-    this.preview.empty();
     this.preview.hidden = !text;
     this.preview.classList.toggle("is-plain", !markdown);
-    if (!markdown || !text) {
+    if (!markdown && text) {
+      this.reveal ??= new StreamReveal(this.preview);
+      this.reveal.write(text, position);
+      return;
+    }
+    this.reveal?.dispose();
+    this.reveal = undefined;
+    this.preview.empty();
+    if (!text) {
       this.preview.setText(text);
       position();
       return;
@@ -169,6 +184,7 @@ export class GraphComposer {
 
   dispose() {
     this.lifetime.abort();
+    this.reveal?.dispose();
     this.renderer?.unload();
     this.renderer = undefined;
     this.element.remove();

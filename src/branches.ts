@@ -77,6 +77,24 @@ export type HistoryItem = {
   messages: (Request["messages"][number] & { id: string })[];
 };
 
+export function messagesAfterFork(chat: Chat, branch: Branch, prospectiveAnchor?: string) {
+  const ids = new Set<string>();
+  const path = lineage(chat, branch);
+  for (let index = path.length - 1; index >= 0; index--) {
+    const owner = path[index];
+    const child = path[index + 1];
+    if (child?.detachedParent) break;
+    const cutoff = child?.anchor?.messageId ?? (owner === branch ? prospectiveAnchor : undefined);
+    if (!cutoff) continue;
+    let after = false;
+    for (const turn of owner.turns) for (const message of [turn.user, turn.assistant]) {
+      if (after) ids.add(message.id);
+      else if (message.id === cutoff) after = true;
+    }
+  }
+  return ids;
+}
+
 type HistoryPath = { branch: Branch; anchor?: string };
 type HistoryTask = HistoryItem | HistoryPath;
 

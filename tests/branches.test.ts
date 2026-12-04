@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setImmediate } from "node:timers/promises";
 import { test } from "node:test";
-import { forkBranch, lineage, mergeSnapshot, resolveMessages, visiblePages, resolveHistory } from "../src/branches.ts";
+import { forkBranch, lineage, mergeSnapshot, resolveMessages, visiblePages, resolveHistory, messagesAfterFork } from "../src/branches.ts";
 import { ChatController } from "../src/controller.ts";
 import { makeAnchor, newChat, parseChat } from "../src/domain.ts";
 import type { Branch, Turn } from "../src/domain.ts";
@@ -388,4 +388,14 @@ test("context edges are highlighted only between included nodes and while connec
   assert.equal(isContextEdge(edge, new Set(["target"])), false);
   assert.ok(isContextEdge(edge, new Set(["source", "target"])));
   assert.equal(isContextEdge({ ...edge, detached: true }, new Set(["source", "target"])), false);
+});
+
+test("the graph can identify parent messages after the exact branching point", () => {
+  const chat = newChat();
+  const root = chat.branches[0];
+  const point = addTurn(root, "anchor question", "anchor reply");
+  const later = addTurn(root, "later question", "later reply");
+  const child = forkBranch(chat, root, point.user.id);
+  assert.deepEqual([...messagesAfterFork(chat, child)], [point.assistant.id, later.user.id, later.assistant.id]);
+  assert.deepEqual([...messagesAfterFork(chat, root, point.assistant.id)], [later.user.id, later.assistant.id]);
 });

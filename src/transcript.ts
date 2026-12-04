@@ -10,6 +10,7 @@ import type Dendrite from "./main.ts";
 import { safeMarkdown } from "./markdown.ts";
 import { ContextInspector } from "./context-view.ts";
 import { renderMessageTokens } from "./message-tokens.ts";
+import { StreamReveal } from "./stream-reveal.ts";
 import { RewriteDialog } from "./rewrite-view.ts";
 import { modelName as displayModelName } from "./request-settings.ts";
 import { iconButton, labelAction, menuButton } from "./ui.ts";
@@ -26,6 +27,7 @@ type MessageRow = {
   content?: string;
   final?: boolean;
   renderer?: Component;
+  reveal?: StreamReveal;
   highlight?: Anchor;
 };
 type ReplyRow = MessageRow & { status: HTMLElement; retry: HTMLButtonElement };
@@ -57,6 +59,7 @@ export class Transcript extends Component {
   private restoreFrame?: number;
   private readonly attachments: ChatDocuments;
   private savedScroll?: Scroll;
+  private releaseDraftFocus?: () => void;
   private selection?: { messageId: string; start?: number; end?: number; menu: HTMLElement };
 
   constructor(
@@ -101,6 +104,14 @@ export class Transcript extends Component {
       else if (!this.attachments.busy) void plugin.send(undefined, branch);
     }, { signal });
     this.draft.addEventListener("input", () => controller.setDraft(this.draft.value, branch), { signal });
+    this.draft.addEventListener("focus", () => {
+      this.releaseDraftFocus?.();
+      this.releaseDraftFocus = plugin.focusDraftContext(branch);
+    }, { signal });
+    this.draft.addEventListener("blur", () => {
+      this.releaseDraftFocus?.();
+      this.releaseDraftFocus = undefined;
+    }, { signal });
     this.draft.addEventListener("keydown", event => {
       if (!event.isComposing && event.key === "Enter" && (event.ctrlKey || event.metaKey)
         && !this.send.disabled && !controller.isBusy(branch)) {
@@ -138,9 +149,12 @@ export class Transcript extends Component {
     this.runTimer = undefined;
     if (!this.restoring) this.captureScroll();
     this.closed = true;
+    this.releaseDraftFocus?.();
+    this.releaseDraftFocus = undefined;
     this.listeners.abort();
     if (this.scrollFrame !== undefined) this.el.win.cancelAnimationFrame(this.scrollFrame);
     if (this.restoreFrame !== undefined) this.el.win.cancelAnimationFrame(this.restoreFrame);
+    for (const row of this.replies.values()) row.reveal?.dispose();
     this.el.remove();
     this.rows.clear();
     this.replies.clear();
@@ -374,7 +388,7 @@ export class Transcript extends Component {
   private renderBody(row: MessageRow, final: boolean, force = false) {
     const content = row.message.content;
     const mode = final && !row.raw;
-    if (!force && row.content === content && row.final === mode) return;
+    if (!force && row.content === content && row.final === mode && (!final || !row.reveal)) return;
     row.content = content;
     row.final = mode;
     row.body.classList.toggle("is-plain", !mode);
@@ -382,6 +396,13 @@ export class Transcript extends Component {
       this.removeChild(row.renderer);
       row.renderer = undefined;
     }
+    if (!final && !row.raw) {
+      row.reveal ??= new StreamReveal(row.body);
+      row.reveal.write(content, () => { if (!this.closed && this.autoFollow && !this.restoring) this.positionScroll(); });
+      return;
+    }
+    row.reveal?.dispose();
+    row.reveal = undefined;
     row.body.empty();
     if (!mode || !content) {
       const anchor = row.raw && row.highlight;

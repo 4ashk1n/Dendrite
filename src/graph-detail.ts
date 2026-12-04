@@ -5,6 +5,7 @@ import type { ConversationChatNode } from "./graph.ts";
 import { runningBadge } from "./generation-ui.ts";
 import { t } from "./i18n.ts";
 import { markdownLabel, safeMarkdown } from "./markdown.ts";
+import { StreamReveal } from "./stream-reveal.ts";
 import { iconButton } from "./ui.ts";
 
 export class GraphDetail {
@@ -12,6 +13,7 @@ export class GraphDetail {
   private readonly body: HTMLElement;
   private readonly status: HTMLElement;
   private renderer?: Component;
+  private reveal?: StreamReveal;
   private lastText?: string;
   private streaming = false;
 
@@ -49,11 +51,17 @@ export class GraphDetail {
     this.lastText = body;
     this.renderer?.unload();
     this.renderer = undefined;
-    this.body.empty();
     this.body.classList.toggle("is-plain", running);
-    if (running || !body) {
-      if (body) this.body.setText(body);
-      else if (!running) this.body.setText(t("graphDetailsEmpty"));
+    if (running) {
+      this.reveal ??= new StreamReveal(this.body);
+      this.reveal.write(body);
+      return;
+    }
+    this.reveal?.dispose();
+    this.reveal = undefined;
+    this.body.empty();
+    if (!body) {
+      this.body.setText(t("graphDetailsEmpty"));
       return;
     }
     const renderer = this.renderer = new Component();
@@ -74,6 +82,7 @@ export class GraphDetail {
   }
 
   dispose() {
+    this.reveal?.dispose();
     this.renderer?.unload();
     this.renderer = undefined;
     this.element.remove();

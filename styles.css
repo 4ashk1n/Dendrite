@@ -1114,3 +1114,26 @@
 }
 .dendrite-reasoning-field { min-width: 0; }
 .dendrite-reasoning-field .dendrite-selected-effort { display: block; margin-inline-start: 2px; }
+
+.dendrite-legend .dendrite-edge-key { --edge-color: var(--text-muted); }
+.dendrite-legend :is(.edge-document,.edge-memory-context).dendrite-edge-key::before { border-top-style: dashed; }
+.dendrite-legend :is(.edge-memory-link,.edge-document-summary).dendrite-edge-key::before { border-top-style: dotted; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .dendrite-node-detail, .hover-popover.dendrite-note-preview {
+    animation: dendrite-preview-in 135ms ease-out both;
+  }
+}
+@keyframes dendrite-preview-in {
+  from { opacity: .55; translate: 0 3px; }
+  to { opacity: 1; translate: 0 0; }
+}
+
+.dendrite-context-budget-note {
+  position: absolute; z-index: 5; display: grid; gap: 6px;
+  width: min(236px, calc(100% - 16px)); padding: 9px 10px;
+  border: 1px solid var(--background-modifier-border);
+  background: var(--background-primary); color: var(--text-muted);
+  border-radius: 9px; font-size: 12px; cursor: default;
+}
+.dendrite-context-budget-note > button { justify-self: start; text-align: start; }

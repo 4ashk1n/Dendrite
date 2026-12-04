@@ -19,11 +19,11 @@ import { ChatStore, folderParts } from "./storage.ts";
 import { ChatView, viewType } from "./view.ts";
 import { GraphView, graphViewType } from "./graph-view.ts";
 import { canvasProjection } from "./graph.ts";
-import { resolveHistory } from "./branches.ts";
+import { messagesAfterFork, resolveHistory } from "./branches.ts";
 import { buildContext, contextInstructions, estimate } from "./context.ts";
 import type { PreparedContext } from "./context.ts";
 import { contextLimits, defaultContext } from "./context-types.ts";
-import type { ContextSettings } from "./context-types.ts";
+import type { ContextSettings, Summary } from "./context-types.ts";
 import { agentMemoryFile, explanationRequest, memorySuggestion, projectMemoryCommand, replyMemory } from "./memory.ts";
 import type { MemorySuggestion } from "./memory.ts";
 import { MemoryVault } from "./memory-vault.ts";
@@ -35,11 +35,11 @@ import { estimateInput } from "./usage.ts";
 import type { UsageEvent } from "./usage.ts";
 import { UsageBar } from "./usage-view.ts";
 
-export type DraftPreview = { prompt: string; fork?: string; settings?: ContextSettings };
+export type DraftPreview = { prompt: string; fork?: string; settings?: ContextSettings; summary?: Summary };
 export type ContextPreview = { branchId: string; revision: string; provider: Provider["id"];
   request: Request; plan: PreparedContext; graphSources: Map<string, string>; graphExcluded: Map<string, string>;
-  graphOmitted: Map<string, ContextOmission> };
-export type ContextOmission = "budget" | "mode" | "covered" | "unavailable";
+  graphOmitted: Map<string, ContextOmission>; budgetBoundary?: { nodeId: string; partId: string } };
+export type ContextOmission = "budget" | "mode" | "covered" | "unavailable" | "after-fork";
 
 // Obsidian evaluates a fresh plugin module after re-enabling it in the same vault.
 const shutdown = Symbol.for("dendrite.vaultShutdown");
@@ -95,6 +95,7 @@ export default class Dendrite extends Plugin {
   private auxiliaryDone?: Promise<void>;
   private readonly modals = new Set<Modal>();
   contextInspection?: { branch: Branch; draft?: () => DraftPreview };
+  focusedDraft?: { branch: Branch };
   private usage?: { dock: HTMLElement; bar: HTMLElement; component: UsageBar };
 
   get provider(): Provider { return this.using ?? (this.liveSelected ? this.live : this.mock); }
@@ -272,6 +273,16 @@ export default class Dendrite extends Plugin {
     const pending = Promise.all([vault[shutdown], this.controller?.dispose(), this.auxiliaryDone, this.memory?.whenIdle(), authDone])
       .then(() => { if (vault[shutdown] === pending) delete vault[shutdown]; });
     vault[shutdown] = pending;
+  }
+
+  focusDraftContext(branch: Branch) {
+    const focus = this.focusedDraft = { branch };
+    this.notify();
+    return () => {
+      if (this.focusedDraft !== focus) return;
+      this.focusedDraft = undefined;
+      this.notify();
+    };
   }
 
   inspectContext(branch: Branch, draft?: () => DraftPreview) {
@@ -583,8 +594,9 @@ export default class Dendrite extends Plugin {
   }
 
   async preview(branch: Branch, retry?: Turn, draft?: DraftPreview): Promise<ContextPreview> {
+    const chat = this.controller!.chat;
     const { revision, history, prompt, settings, projectId, provider, model, documents, options } = this.contextState(branch, retry, draft);
-    const summary = draft?.fork ? undefined : branch.summary;
+    const summary = draft?.fork ? draft.summary : branch.summary;
     const quote = !draft?.fork && branch.forkKind === "fork" && !branch.detachedParent ? branch.anchor : undefined;
     const [memory, files] = await Promise.all([
       this.memory?.contextSources(prompt || quote?.quote || "", settings, projectId),
@@ -616,7 +628,7 @@ export default class Dendrite extends Plugin {
       if (coveredBySummary.has(id) && !reasons.has(id)) reasons.set(id, "covered");
       for (const message of messages) mark(message.id, id);
     }
-    if (plan.parts.some(part => part.kind === "merge")) for (const owner of this.controller?.chat.branches ?? []) {
+    if (plan.parts.some(part => part.kind === "merge")) for (const owner of chat.branches) {
       for (const merge of owner.merges) mark(merge.anchor.messageId, merge.id);
     }
     for (const id of reasons.keys()) {
@@ -624,7 +636,13 @@ export default class Dendrite extends Plugin {
       if (id.startsWith("memory:")) mark("memory-" + id.slice(7), id);
     }
     if (quote) mark(quote.messageId, "quote");
-    return { branchId: branch.id, revision, provider, plan, graphSources, graphExcluded, graphOmitted, request: {
+    for (const id of messagesAfterFork(chat, branch, draft?.fork)) {
+      if (!graphSources.has(id) && !graphExcluded.has(id)) graphOmitted.set(id, "after-fork");
+    }
+    const firstOverBudget = plan.parts.filter(part => part.kind === "history" && part.reason === "budget").at(-1);
+    const boundaryMessage = firstOverBudget && history.find(item => item.id === firstOverBudget.id)?.messages[0];
+    const budgetBoundary = firstOverBudget && boundaryMessage ? { nodeId: boundaryMessage.id, partId: firstOverBudget.id } : undefined;
+    return { branchId: branch.id, revision, provider, plan, graphSources, graphExcluded, graphOmitted, budgetBoundary, request: {
       requestId: randomUUID(), mode: "chat", model, ...options, messages: plan.messages, instructions: plan.instructions,
     } };
   }

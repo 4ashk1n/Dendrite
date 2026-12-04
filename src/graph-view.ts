@@ -1,8 +1,9 @@
 import { posix } from "node:path";
 import { Component, ItemView, MarkdownRenderer, Notice, setIcon } from "obsidian";
-import type { WorkspaceLeaf } from "obsidian";
+import type { HoverParent, HoverPopover, WorkspaceLeaf } from "obsidian";
 import { actionButton, MergeDialog, TextDialog } from "./branch-dialogs.ts";
 import { DocumentPicker, DocumentPreview } from "./document-picker.ts";
+import { SummaryDialog } from "./context-view.ts";
 import { DocumentSummaryDialog } from "./document-summary.ts";
 import { contextLimits, maxDocuments } from "./context-types.ts";
 import { DraftToolError } from "./draft-tools.ts";
@@ -13,13 +14,13 @@ import { runningBadge, updateRunTime } from "./generation-ui.ts";
 import { GraphDetail } from "./graph-detail.ts";
 import { GraphComposer } from "./graph-composer.ts";
 import { GraphMinimap } from "./graph-minimap.ts";
-import { branchPalette, conversationGraph, documentTitle, draftNodeId, edgeCurve, graphBounds, graphTitleHeight, GraphViewport, headerWidth, isContextEdge } from "./graph.ts";
+import { conversationGraph, documentTitle, draftNodeId, edgeCurve, graphBounds, graphNodeHue, graphTitleHeight, GraphViewport, headerWidth, isContextEdge } from "./graph.ts";
 import type { ConversationEdge, ConversationNode } from "./graph.ts";
 import { renderMessageTokens } from "./message-tokens.ts";
 import { markdownLabel, safeMarkdown } from "./markdown.ts";
 import { t } from "./i18n.ts";
 import type Dendrite from "./main.ts";
-import type { ContextOmission } from "./main.ts";
+import type { ContextOmission, DraftPreview } from "./main.ts";
 import { iconButton, labelAction, menuButton, showActions, workspaceHeader } from "./ui.ts";
 import type { MenuAction } from "./ui.ts";
 
@@ -49,6 +50,9 @@ export class GraphView extends ItemView {
   private contextSources = new Map<string, string>();
   private contextExcluded = new Map<string, string>();
   private contextOmitted = new Map<string, ContextOmission>();
+  private budgetNote!: HTMLElement;
+  private noteHover!: HoverParent;
+  private budgetBoundary?: { nodeId: string; partId: string; branch: Branch; draft: DraftPreview };
   private intersection?: IntersectionObserver;
   private inViewport = true;
   private theme?: CSSStyleDeclaration;
@@ -108,6 +112,19 @@ export class GraphView extends ItemView {
     this.grid = this.world.createDiv({ cls: "dendrite-graph-grid", attr: { "aria-hidden": "true" } });
     this.ink = this.world.createEl("canvas", { cls: "dendrite-graph-ink", attr: { "aria-hidden": "true" } });
     this.scene = this.world.createDiv("dendrite-graph-scene");
+    let popover: HoverPopover | null = null;
+    this.noteHover = {
+      get hoverPopover() { return popover; },
+      set hoverPopover(value) {
+        popover = value;
+        value?.hoverEl.addClass("dendrite-note-preview");
+      },
+    };
+    this.budgetNote = this.stage.createDiv("dendrite-context-budget-note");
+    this.budgetNote.hidden = true;
+    this.budgetNote.createDiv({ text: t("contextBudgetBoundary") });
+    const summarize = iconButton(this.budgetNote, "file-text", t("summaryEdit"), () => this.openBudgetSummary(), { text: true });
+    summarize.addEventListener("mousedown", event => { if (event.button === 0) event.preventDefault(); });
     const map = shell.createEl("button", { cls: "dendrite-graph-minimap", attr: { type: "button" } });
     this.minimap = new GraphMinimap(map, point => {
       if (!this.camera) return;
@@ -261,6 +278,7 @@ export class GraphView extends ItemView {
     this.frame = undefined;
     this.projection = undefined;
     this.index = undefined;
+    this.noteHover.hoverPopover?.unload();
     this.ink.width = this.ink.height = 0;
     this.raster = undefined;
     this.panTranslated = false;
@@ -500,8 +518,8 @@ export class GraphView extends ItemView {
     const headingText = document ? title : markdownLabel(title);
     const card = this.scene.createDiv("dendrite-graph-card");
     card.dataset.graphBranch = id;
-    const palette = branch && branchPalette[(this.sectionColors.get(branch.id) ?? 0) % branchPalette.length];
-    card.style.setProperty("--dendrite-card-hue", palette ? "var(" + palette[0] + ")" : memory ? "var(--color-pink)" : "var(--color-yellow)");
+    const [hue] = graphNodeHue(node, branch ? this.sectionColors.get(branch.id) ?? 0 : 0);
+    card.style.setProperty("--dendrite-card-hue", "var(" + hue + ")");
     card.style.width = node.width + "px";
     card.style.height = node.height + "px";
     const button = actionButton(card, "", () => {
@@ -544,7 +562,7 @@ export class GraphView extends ItemView {
       card.addEventListener("mouseenter", event => {
         if (this.drag?.moved) return;
         this.app.workspace.trigger("hover-link", {
-          event, source: "dendrite", hoverParent: this.leaf, targetEl: card, linktext: document.path, sourcePath: "",
+          event, source: "dendrite", hoverParent: this.noteHover, targetEl: card, linktext: document.path, sourcePath: "",
         });
       });
     }
@@ -613,9 +631,10 @@ export class GraphView extends ItemView {
       }
       const message = this.sourceMessage(node);
       if (!message) return;
-      const settings = this.composer?.draftPreview.settings;
+      const draft = this.composer?.draftPreview;
       const branch = controller.fork(node.branch, message.id, { start: 0, end: 0 });
-      if (settings) controller.setContext(branch, settings);
+      if (draft?.settings) controller.setContext(branch, draft.settings);
+      if (draft?.summary) controller.setSummary(branch, draft.summary);
       controller.setDraft(text, branch);
       this.openComposer(branch.id);
       void this.plugin.send(undefined, branch);
@@ -798,13 +817,14 @@ export class GraphView extends ItemView {
     const id = this.selectedId ?? "";
     const include = this.contextExcluded.get(id);
     const exclude = this.contextSources.get(id);
-    if (this.composer && exclude && exclude !== "quote") actions.unshift({ icon: "eye-off", label: t("contextExcludeNode"),
+    const composerContext = this.composer && !this.plugin.contextInspection && !this.plugin.focusedDraft;
+    if (composerContext && exclude && exclude !== "quote") actions.unshift({ icon: "eye-off", label: t("contextExcludeNode"),
       run: () => this.composer?.exclude(exclude, true) });
-    if (this.composer && include) actions.unshift({ icon: "eye", label: t("contextIncludeNode"),
+    if (composerContext && include) actions.unshift({ icon: "eye", label: t("contextIncludeNode"),
       run: () => this.composer?.exclude(include, false) });
     const omission = this.contextOmitted.get(id);
     if (this.contextReady && !exclude && !include) {
-      const labels = { budget: "contextReasonBudget", mode: "contextReasonMode", covered: "covered", unavailable: "contextReasonUnavailable" } as const;
+      const labels = { budget: "contextReasonBudget", mode: "contextReasonMode", covered: "covered", unavailable: "contextReasonUnavailable", "after-fork": "contextAfterFork" } as const;
       actions.unshift({ icon: "info", label: t(omission ? labels[omission] : "contextNotIncluded"), disabled: true, run: () => {} });
     }
     return actions;
@@ -951,10 +971,37 @@ export class GraphView extends ItemView {
       pointer.y - (y + (node.y + node.height / 2) * scale)) <= 9);
   }
 
+  private openBudgetSummary() {
+    const boundary = this.budgetBoundary;
+    if (!boundary) return;
+    const composer = this.composer;
+    this.plugin.showModal(new SummaryDialog(this.plugin, boundary.branch, () => this.refreshContextHighlight(), {
+      boundary: boundary.partId, draft: boundary.draft,
+      onSave: boundary.draft.fork && composer?.forks ? (summary, smart) => composer.saveSummary(summary, smart) : undefined,
+    }));
+  }
+
+  private positionBudgetNote(width: number, height: number) {
+    const camera = this.camera;
+    const boundary = this.budgetBoundary && this.nodes.get(this.budgetBoundary.nodeId);
+    if (!camera || !boundary) { this.budgetNote.hidden = true; return; }
+    const node = this.dragPosition(boundary);
+    const x = camera.x + node.x * camera.scale, y = camera.y + node.y * camera.scale;
+    const right = x + node.width * camera.scale, bottom = y + node.height * camera.scale;
+    this.budgetNote.hidden = right < 0 || bottom < 0 || x > width || y > height;
+    if (this.budgetNote.hidden) return;
+    const w = this.budgetNote.offsetWidth, h = this.budgetNote.offsetHeight;
+    const left = right + w + 18 <= width ? right + 12 : x - w - 12;
+    this.budgetNote.style.left = Math.max(6, Math.min(width - w - 6, left)) + "px";
+    this.budgetNote.style.top = Math.max(6, Math.min(height - h - 6, y)) + "px";
+  }
+
   private clearContextHighlight() {
     clearTimeout(this.contextTimer);
     this.contextGeneration++;
     this.contextKey = "";
+    this.budgetBoundary = undefined;
+    if (this.budgetNote) this.budgetNote.hidden = true;
     this.contextExcluded.clear();
     this.contextOmitted.clear();
     if (!this.contextReady) return;
@@ -968,12 +1015,14 @@ export class GraphView extends ItemView {
     if (!this.inViewport || this.stage.doc.hidden) return;
     const composer = this.composer;
     const inspection = this.plugin.contextInspection;
-    const branch = composer?.branch ?? inspection?.branch;
+    const focus = this.plugin.focusedDraft;
+    const branch = inspection?.branch ?? focus?.branch ?? composer?.branch;
     if (!branch || this.plugin.controller?.isBusy(branch)) {
       if (this.contextKey || this.contextSources.size) this.clearContextHighlight();
       return;
     }
-    const draft = composer?.draftPreview ?? inspection?.draft?.() ?? { prompt: branch.draft, settings: branch.context };
+    const draft = (inspection || focus ? inspection?.draft?.() : composer?.draftPreview)
+      ?? { prompt: branch.draft, settings: branch.context };
     const key = JSON.stringify([branch.id, draft, this.plugin.controller?.graphVersion, this.contextEpoch, this.plugin.provider.id, this.plugin.model,
       this.plugin.effort, this.plugin.codexPermission]);
     if (key === this.contextKey) return;
@@ -982,12 +1031,13 @@ export class GraphView extends ItemView {
     const generation = ++this.contextGeneration;
     this.contextTimer = setTimeout(() => {
       if (!this.inViewport || this.stage.doc.hidden) { this.contextKey = ""; return; }
-      void this.plugin.preview(branch, undefined, draft).then(({ graphSources, graphExcluded, graphOmitted, plan }) => {
+      void this.plugin.preview(branch, undefined, draft).then(({ graphSources, graphExcluded, graphOmitted, budgetBoundary, plan }) => {
         if (generation !== this.contextGeneration) return;
         this.contextReady = true;
         this.contextSources = plan.overflow ? new Map() : graphSources;
         this.contextExcluded = graphExcluded;
         this.contextOmitted = graphOmitted;
+        this.budgetBoundary = budgetBoundary && { ...budgetBoundary, branch, draft };
         this.raster = undefined;
         this.schedulePaint();
       }).catch(() => { if (generation === this.contextGeneration) this.clearContextHighlight(); });
@@ -1038,6 +1088,7 @@ export class GraphView extends ItemView {
         this.minimap.move(camera, width, height);
         this.positionComposer();
         this.positionDetail();
+        this.positionBudgetNote(width, height);
         return;
       }
     }
@@ -1091,6 +1142,7 @@ export class GraphView extends ItemView {
     this.minimap.move(camera, width, height);
     this.positionComposer();
     this.positionDetail();
+    this.positionBudgetNote(width, height);
     this.syncRunTimer();
   }
 
@@ -1108,11 +1160,13 @@ export class GraphView extends ItemView {
     const style = this.theme ??= this.stage.win.getComputedStyle(this.stage);
     const themed = (color: string, fallback: string) => style.getPropertyValue(color).trim() || fallback;
     const muted = themed("--text-muted", "#777");
-    const palette = branchPalette.map(([variable, fallback]) => themed(variable, fallback));
-    const tonedMemory = themed("--color-purple", "#8658c8");
-    const colors = { branch: palette[1], revision: palette[0], merge: palette[3], message: muted,
-      reply: muted, document: themed("--color-yellow", "#a97825"), "document-summary": muted,
-      "memory-origin": tonedMemory, "memory-link": tonedMemory, "memory-context": themed("--color-pink", "#bd619e") };
+    const palette = new Map<string, string>();
+    const nodeColor = (node: ConversationNode) => {
+      const [variable, fallback] = graphNodeHue(node, node.branch ? this.sectionColors.get(node.branch.id) ?? 0 : 0);
+      let color = palette.get(variable);
+      if (!color) { color = themed(variable, fallback); palette.set(variable, color); }
+      return color;
+    };
     const point = (node: ConversationNode, dx = 0, dy = 0) => ({
       x: x + (node.x + node.width * (1 + dx) / 2) * scale,
       y: y + (node.y + node.height * (1 + dy) / 2) * scale,
@@ -1146,10 +1200,13 @@ export class GraphView extends ItemView {
         const screen = (p: Point) => ({ x: x + p.x * scale, y: y + p.y * scale });
         const first = screen(curve.first), last = screen(curve.last), a = screen(curve.controlA), b = screen(curve.controlB);
         const { normal } = curve;
-        context.strokeStyle = edge.detached ? muted : colors[edge.kind];
+        context.strokeStyle = nodeColor(from);
         const dimmed = this.contextReady && !isContextEdge(edge, this.contextSources);
         context.globalAlpha = dimmed ? 0.19 : edge.detached ? 0.34 : 0.82;
-        context.setLineDash(edge.detached ? [2, 5] : (edge.kind === "merge" && !edge.path) || edge.kind === "document" || edge.kind === "memory-context" ? [6, 4] : (edge.kind === "memory-link" || edge.kind === "document-summary") ? [2, 3] : []);
+        const dash = edge.detached ? [2, 5] : edge.kind === "merge" || edge.kind === "document" || edge.kind === "memory-context"
+          ? (edge.path ? [9, 3] : [6, 4])
+          : edge.kind === "revision" || edge.kind === "memory-link" || edge.kind === "document-summary" ? [2, 3] : [];
+        context.setLineDash(dash);
         context.beginPath();
         context.moveTo(first.x, first.y);
         context.bezierCurveTo(a.x, a.y, b.x, b.y, last.x, last.y);
@@ -1178,7 +1235,7 @@ export class GraphView extends ItemView {
       }
       const size = id === this.selectedId || included ? 7 : 4;
       context.globalAlpha = !included && this.contextReady ? 0.3 : 1;
-      context.fillStyle = included ? themed("--color-green", "#59a580") : node.memory ? colors["memory-context"] : node.document ? colors.document : palette[(this.sectionColors.get(node.branch.id) ?? 0) % palette.length];
+      context.fillStyle = nodeColor(node);
       context.beginPath();
       if (node.document) context.roundRect(center.x - size * 0.75, center.y - size, size * 1.5, size * 2, 1);
       else if (!node.message) context.rect(center.x - size, center.y - size, 2 * size, 2 * size);
@@ -1197,7 +1254,7 @@ export class GraphView extends ItemView {
       const first = point(source, 1, 0);
       const last = { x: x + end.x * scale, y: y + end.y * scale };
       const bend = Math.min(106, Math.abs(last.x - first.x) / 2);
-      context.strokeStyle = colors.branch;
+      context.strokeStyle = nodeColor(source);
       context.lineWidth = 2;
       context.beginPath();
       context.moveTo(first.x, first.y);
@@ -1250,7 +1307,7 @@ export class GraphView extends ItemView {
   private beginDrag(event: PointerEvent) {
     if (event.button !== 0 || this.drag || !this.camera) return;
     const element = event.target as HTMLElement;
-    if (element.closest(".dendrite-graph-card-tools,.dendrite-node-composer,.dendrite-node-detail,.dendrite-node-rename") || (this.connection && !element.closest(".dendrite-graph-port"))) return;
+    if (element.closest(".dendrite-graph-card-tools,.dendrite-node-composer,.dendrite-node-detail,.dendrite-node-rename,.dendrite-context-budget-note") || (this.connection && !element.closest(".dendrite-graph-port"))) return;
     const targetId = element.closest<HTMLElement>("[data-graph-branch]")?.dataset.graphBranch;
     const node = targetId ? this.nodes.get(targetId) : this.hit(event);
     if (node?.draft && !element.closest(".dendrite-graph-port")) return;

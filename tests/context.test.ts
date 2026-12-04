@@ -296,3 +296,18 @@ test("existing vaults reopen with saved positions for both messages and Markdown
   assert.deepEqual({ x: card?.x, y: card?.y }, newPosition);
   await controller.dispose();
 });
+
+test("limited history keeps the newest uninterrupted suffix after a pair exceeds the budget", () => {
+  const item = (id: string, content: string) => ({
+    id, branchId: "branch", kind: "history" as const,
+    messages: [{ id, role: "assistant" as const, content }],
+  });
+  const history = [item("older", "Small older answer"), item("middle", "large ".repeat(1400)), item("latest", "Latest answer")];
+  const settings = { ...defaultContext, mode: "full" as const, budget: 1600, reserve: 128 };
+  const plan = buildContext({ prompt: "Continue", settings, history });
+  assert.deepEqual(plan.parts.filter(part => part.kind === "history").map(part => [part.id, part.reason]),
+    [["older", "budget"], ["middle", "budget"], ["latest", "included"]]);
+  const manualExclusion = buildContext({ prompt: "Continue", settings: { ...settings, excluded: ["middle"] }, history });
+  assert.deepEqual(manualExclusion.parts.filter(part => part.kind === "history").map(part => [part.id, part.reason]),
+    [["older", "included"], ["middle", "disabled"], ["latest", "included"]]);
+});

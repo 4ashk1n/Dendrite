@@ -103,6 +103,12 @@ export const branchPalette = [
   ["--color-purple", "#8658c8"], ["--color-cyan", "#0395a5"],
   ["--color-green", "#3b9f5e"], ["--color-orange", "#cc7620"],
 ] as const;
+export function graphNodeHue(node: ConversationNode, branchIndex = 0): readonly [string, string] {
+  if (node.memory) return ["--color-pink", "#bd619e"];
+  if (node.document) return ["--color-yellow", "#a97825"];
+  return branchPalette[branchIndex % branchPalette.length];
+}
+
 export type ConversationEdge = Omit<GraphEdge, "kind"> & {
   kind: GraphEdge["kind"] | "message" | "reply" | "document" | "memory-origin" | "memory-link" | "memory-context" | "document-summary"; detached?: boolean; path?: boolean;
 };

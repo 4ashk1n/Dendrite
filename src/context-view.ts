@@ -3,7 +3,7 @@ import { resolveHistory } from "./branches.ts";
 import { actionButton } from "./branch-dialogs.ts";
 import { createSummary } from "./context.ts";
 import { contextLimits, defaultContext } from "./context-types.ts";
-import type { ContextSettings, NotePin } from "./context-types.ts";
+import type { ContextSettings, NotePin, Summary } from "./context-types.ts";
 import { validContext } from "./domain.ts";
 import type { Branch } from "./domain.ts";
 import { t, uiLanguage } from "./i18n.ts";
@@ -34,24 +34,49 @@ class PinPicker extends SuggestModal<NotePin> {
   onChooseSuggestion(pin: NotePin) { this.choose(pin); }
 }
 
-class SummaryDialog extends Modal {
+type SummaryOptions = {
+  boundary?: string; draft?: DraftPreview;
+  onSave?: (value: Summary | undefined, useSmart: boolean) => void;
+};
+
+export class SummaryDialog extends Modal {
   private readonly cancellation = new AbortController();
-  constructor(private readonly plugin: Dendrite, private readonly branch: Branch, private readonly refresh: () => void) {
+  constructor(private readonly plugin: Dendrite, private readonly branch: Branch, private readonly refresh: () => void,
+    private readonly options: SummaryOptions = {}) {
     super(plugin.app);
   }
 
   onOpen() {
     const controller = this.plugin.controller!;
-    const history = resolveHistory(controller.chat, this.branch);
+    const history = resolveHistory(controller.chat, this.branch, this.options.draft?.fork);
+    const existing = this.options.draft?.fork ? this.options.draft.summary : this.branch.summary;
+    const boundaryIndex = this.options.boundary ? history.findIndex(item => item.id === this.options.boundary) : -1;
+    const write = (value?: Summary, useSmart = false) => {
+      if (this.options.onSave) this.options.onSave(value, useSmart);
+      else {
+        controller.setSummary(this.branch, value);
+        if (useSmart) controller.setContext(this.branch, { ...(this.branch.context ?? defaultContext), mode: "smart" });
+        void controller.flush();
+      }
+      this.close();
+      this.refresh();
+    };
     this.setTitle(t("summaryEdit"));
     const form = this.contentEl.createEl("form", { cls: "dendrite-dialog" });
     form.createEl("p", { text: t("summaryHint") });
     const prefixLabel = form.createEl("label", { text: t("summaryPrefix") });
     const prefix = prefixLabel.createEl("input", { attr: { type: "number", min: 1, max: history.length, required: "true" } });
-    prefix.value = String(this.branch.summary?.ids.length ?? history.length);
+    prefix.value = String(existing?.ids.length ?? (boundaryIndex >= 0 ? boundaryIndex + 1 : history.length));
     const label = form.createEl("label", { text: t("summary") });
     const summary = label.createEl("textarea", { attr: { rows: 8 } });
-    summary.value = this.branch.summary?.text ?? "";
+    summary.value = existing?.text ?? "";
+    let smart: HTMLInputElement | undefined;
+    if (this.options.boundary) {
+      const option = form.createEl("label", { text: t("summaryUseSmart") });
+      smart = option.createEl("input", { attr: { type: "checkbox" } });
+      smart.checked = true;
+      form.createEl("small", { text: t("summarySeparateRequest") });
+    }
     const status = form.createEl("small", { attr: { role: "status" } });
     const tools = form.createDiv("dendrite-controls");
     const submit = tools.createEl("button", { text: t("confirm"), attr: { type: "submit" }, cls: "mod-cta" });
@@ -63,20 +88,16 @@ class SummaryDialog extends Modal {
       }
       draft.disabled = submit.disabled = true;
       status.setText(t("planning"));
-      const settings = this.branch.context ?? defaultContext;
+      const settings = this.options.draft?.settings ?? this.branch.context ?? defaultContext;
+      const budget = this.options.boundary ? contextLimits.budget : settings.budget === 0 ? Infinity : settings.budget - settings.reserve;
       const data = history.slice(0, count).map(item => ({ role: "user" as const, content: JSON.stringify(item) }));
-      void this.plugin.draftSummary(data, this.cancellation.signal, settings.budget - settings.reserve, this.branch)
+      void this.plugin.draftSummary(data, this.cancellation.signal, budget, this.branch)
         .then(result => { if (!this.cancellation.signal.aborted) { summary.value = result; status.empty(); } })
         .catch(() => { if (!this.cancellation.signal.aborted) status.setText(t("draftFailed")); })
         .finally(() => { draft.disabled = submit.disabled = false; });
     });
     draft.disabled = !history.length;
-    if (this.branch.summary) actionButton(tools, t("summaryDelete"), () => {
-      controller.setSummary(this.branch);
-      void controller.flush();
-      this.close();
-      this.refresh();
-    });
+    if (existing) actionButton(tools, t("summaryDelete"), () => write());
     form.addEventListener("submit", event => {
       event.preventDefault();
       if (submit.disabled) return;
@@ -86,10 +107,7 @@ class SummaryDialog extends Modal {
         status.setText(t("summaryEmpty"));
         return;
       }
-      controller.setSummary(this.branch, createSummary(history.slice(0, count), summary.value));
-      void controller.flush();
-      this.close();
-      this.refresh();
+      write(createSummary(history.slice(0, count), summary.value), !!smart?.checked);
     });
   }
 
