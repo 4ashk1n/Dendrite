@@ -14,7 +14,7 @@ import { runningBadge, updateRunTime } from "./generation-ui.ts";
 import { GraphDetail } from "./graph-detail.ts";
 import { GraphComposer } from "./graph-composer.ts";
 import { GraphMinimap } from "./graph-minimap.ts";
-import { conversationGraph, documentTitle, draftNodeId, edgeCurve, graphBounds, graphNodeHue, graphTitleHeight, GraphViewport, headerWidth, isContextEdge } from "./graph.ts";
+import { conversationGraph, documentTitle, draftNodeId, edgeCurve, graphBounds, graphNodeHue, graphTitleHeight, GraphViewport, headerWidth, isContextEdge, nodeHeight, nodeWidth } from "./graph.ts";
 import type { ConversationEdge, ConversationNode } from "./graph.ts";
 import { renderMessageTokens } from "./message-tokens.ts";
 import { markdownLabel, safeMarkdown } from "./markdown.ts";
@@ -51,6 +51,8 @@ export class GraphView extends ItemView {
   private contextExcluded = new Map<string, string>();
   private contextOmitted = new Map<string, ContextOmission>();
   private budgetNote!: HTMLElement;
+  private futureNode!: HTMLElement;
+  private futureBranchId?: string;
   private noteHover!: HoverParent;
   private budgetBoundary?: { nodeId: string; partId: string; branch: Branch; draft: DraftPreview };
   private intersection?: IntersectionObserver;
@@ -99,6 +101,7 @@ export class GraphView extends ItemView {
     const { contentEl } = this;
     contentEl.empty();
     this.paintedCamera = undefined;
+    this.futureBranchId = undefined;
     contentEl.addClass("dendrite", "dendrite-graph-view");
     workspaceHeader(contentEl, this.plugin, "graph");
     this.listeners = new AbortController();
@@ -112,6 +115,10 @@ export class GraphView extends ItemView {
     this.grid = this.world.createDiv({ cls: "dendrite-graph-grid", attr: { "aria-hidden": "true" } });
     this.ink = this.world.createEl("canvas", { cls: "dendrite-graph-ink", attr: { "aria-hidden": "true" } });
     this.scene = this.world.createDiv("dendrite-graph-scene");
+    this.futureNode = this.scene.createDiv({ cls: "dendrite-future-node", attr: { "aria-hidden": "true" } });
+    this.futureNode.style.width = nodeWidth + "px";
+    this.futureNode.style.height = nodeHeight + "px";
+    this.futureNode.hidden = true;
     let popover: HoverPopover | null = null;
     this.noteHover = {
       get hoverPopover() { return popover; },
@@ -696,6 +703,7 @@ export class GraphView extends ItemView {
     this.composerObserver?.disconnect();
     this.composerObserver = undefined;
     composer.dispose();
+    if (!this.listeners?.signal.aborted) this.refreshContextHighlight();
     if (focus) (this.nodeEls.get(composer.node.id)?.querySelector("button") ?? this.stage).focus({ preventScroll: true });
   }
 
@@ -996,6 +1004,28 @@ export class GraphView extends ItemView {
     this.budgetNote.style.top = Math.max(6, Math.min(height - h - 6, y)) + "px";
   }
 
+  private showFutureNode(branchId?: string) {
+    if (this.futureBranchId === branchId) return;
+    this.futureBranchId = branchId;
+    this.raster = undefined;
+    this.schedulePaint();
+  }
+
+  private placeFutureNode(scale: number) {
+    const id = this.futureBranchId;
+    const point = id ? this.projection?.nextMessages.get(id) : undefined;
+    this.futureNode.hidden = !point;
+    if (!point || !id) return;
+    const header = this.nodes.get(id);
+    const dragged = header && this.dragPosition(header);
+    const x = point.x + (header && dragged ? dragged.x - header.x : 0);
+    const y = point.y + (header && dragged ? dragged.y - header.y : 0);
+    this.futureNode.style.left = x + "px";
+    this.futureNode.style.top = y + "px";
+    this.futureNode.dataset.branchId = id;
+    this.futureNode.style.borderWidth = Math.max(2.5, Math.min(8, 2 / scale)) + "px";
+  }
+
   private clearContextHighlight() {
     clearTimeout(this.contextTimer);
     this.contextGeneration++;
@@ -1017,12 +1047,14 @@ export class GraphView extends ItemView {
     const inspection = this.plugin.contextInspection;
     const focus = this.plugin.focusedDraft;
     const branch = inspection?.branch ?? focus?.branch ?? composer?.branch;
-    if (!branch || this.plugin.controller?.isBusy(branch)) {
+    if (!branch || branch.archived || this.plugin.controller?.isBusy(branch)) {
+      this.showFutureNode();
       if (this.contextKey || this.contextSources.size) this.clearContextHighlight();
       return;
     }
     const draft = (inspection || focus ? inspection?.draft?.() : composer?.draftPreview)
       ?? { prompt: branch.draft, settings: branch.context };
+    this.showFutureNode(draft.fork ? undefined : branch.id);
     const key = JSON.stringify([branch.id, draft, this.plugin.controller?.graphVersion, this.contextEpoch, this.plugin.provider.id, this.plugin.model,
       this.plugin.effort, this.plugin.codexPermission]);
     if (key === this.contextKey) return;
@@ -1099,6 +1131,7 @@ export class GraphView extends ItemView {
     this.paintCamera();
     const { x, y, scale } = camera;
     this.stage.classList.toggle("has-context-selection", this.contextReady);
+    this.placeFutureNode(scale);
     const margin = panMargin + 32;
     const cardLimit = 72;
     this.visible = this.index?.query((-margin - x) / scale, (-margin - y) / scale,
@@ -1130,6 +1163,7 @@ export class GraphView extends ItemView {
       let el = this.nodeEls.get(id);
       if (!el) { el = this.makeCard(node); this.cardKeys.set(id, this.cardKey(node)); }
       el.classList.toggle("is-in-context", this.contextSources.has(id));
+      el.classList.toggle("is-future-placeholder", node.draft === true && node.branch.id === this.futureBranchId);
       el.style.left = node.x + "px";
       el.style.top = node.y + "px";
       const button = el.querySelector(".dendrite-graph-node");
@@ -1225,7 +1259,7 @@ export class GraphView extends ItemView {
     context.globalAlpha = 1;
     context.setLineDash([]);
     for (const [id, node] of visible) {
-      if (detailed.has(id)) continue;
+      if (detailed.has(id) || (node.draft && node.branch.id === this.futureBranchId)) continue;
       const center = point(node);
       const included = this.contextSources.has(id);
       if (cells && !included && id !== this.selectedId) {

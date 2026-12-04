@@ -399,3 +399,16 @@ test("the graph can identify parent messages after the exact branching point", (
   assert.deepEqual([...messagesAfterFork(chat, child)], [point.assistant.id, later.user.id, later.assistant.id]);
   assert.deepEqual([...messagesAfterFork(chat, root, point.assistant.id)], [later.user.id, later.assistant.id]);
 });
+
+test("the next-message outline uses the future turn coordinates without creating a graph node", () => {
+  const chat = newChat();
+  const root = chat.branches[0];
+  chat.ui.nodes[root.id] = { x: 250, y: 90 };
+  addTurn(root, "First", "Reply");
+  const before = conversationGraph(chat);
+  const point = before.nextMessages.get(root.id)!;
+  assert.equal(before.nodes.some(node => node.x === point.x && node.y === point.y), false);
+  const turn = addTurn(root, "Next", "Reply");
+  const actual = conversationGraph(chat).nodes.find(node => node.id === turn.user.id);
+  assert.deepEqual({ x: actual?.x, y: actual?.y }, point);
+});

@@ -1137,3 +1137,13 @@
   border-radius: 9px; font-size: 12px; cursor: default;
 }
 .dendrite-context-budget-note > button { justify-self: start; text-align: start; }
+
+.dendrite-future-node {
+  position: absolute;
+  box-sizing: border-box;
+  border: 3px solid var(--interactive-accent);
+  border-radius: 15px;
+  background: color-mix(in srgb, var(--interactive-accent) 10%, var(--background-primary));
+  pointer-events: none;
+}
+.dendrite-graph-card.is-future-placeholder { visibility: hidden; }

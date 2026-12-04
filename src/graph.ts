@@ -167,6 +167,7 @@ export function conversationGraph(chat: Chat, showArchived = false, memory: Memo
   const edges: ConversationEdge[] = [];
   const points = new Map<string, Point>();
   const sections = new Map<string, ConversationChatNode[]>();
+  const nextMessages = new Map<string, Point>();
   const children = new Map<string | undefined, GraphNode[]>();
   for (const node of base.nodes) {
     const siblings = children.get(node.branch.parentId) ?? [];
@@ -188,6 +189,7 @@ export function conversationGraph(chat: Chat, showArchived = false, memory: Memo
     const height = graphTitleHeight(markdownLabel(branch.title), measure, true, !!node.group);
     const header = { ...node, id: branch.id, x: saved?.x ?? lane, y: saved?.y ?? defaultY, width: headerWidth, height };
     const firstTurn = height + 24;
+    const turnY = (index: number) => firstTurn + index * 232;
     columns.set(branch.id, lane);
     const section: ConversationChatNode[] = [header];
     let previous = branch.id;
@@ -195,20 +197,22 @@ export function conversationGraph(chat: Chat, showArchived = false, memory: Memo
       const savedUser = chat.ui.messageNodes?.[turn.user.id];
       const savedReply = chat.ui.messageNodes?.[turn.assistant.id];
       const top = savedUser ?? (savedReply && { x: savedReply.x, y: savedReply.y - pairGap })
-        ?? { x: header.x, y: header.y + firstTurn + turnIndex * 232 };
+        ?? { x: header.x, y: header.y + turnY(turnIndex) };
       for (const message of [turn.user, turn.assistant]) {
         const reply = message.role === "assistant";
         const point = { x: top.x, y: top.y + (reply ? pairGap : 0) };
         section.push({ ...header, ...point, id: message.id, width: nodeWidth, height: nodeHeight, message, mateId: reply ? turn.user.id : turn.assistant.id });
-        points.set(message.id, { x: lane, y: defaultY + firstTurn + turnIndex * 232 + (reply ? pairGap : 0) });
+        points.set(message.id, { x: lane, y: defaultY + turnY(turnIndex) + (reply ? pairGap : 0) });
         edges.push({ id: "next-" + message.id, from: previous, to: message.id, kind: message.role === "assistant" ? "reply" : "message" });
         previous = message.id;
       }
     }
+    const next = { x: header.x, y: header.y + turnY(branch.turns.length) };
+    if (!branch.archived) nextMessages.set(branch.id, next);
     if (!showArchived && (branch.archived || (branch.id === chat.conversation.rootBranchId && chat.ui.hideRootOnGraph))) continue;
     if (branch.merges.some(merge => merge.nextTurn && merge.afterTurns === branch.turns.length)) {
       const id = draftNodeId(branch.id);
-      section.push({ ...header, id, width: nodeWidth, height: nodeHeight, draft: true, y: header.y + firstTurn + branch.turns.length * 232 });
+      section.push({ ...header, ...next, id, width: nodeWidth, height: nodeHeight, draft: true });
       edges.push({ id: "next-" + id, from: previous, to: id, kind: "message" });
     }
     sections.set(branch.id, section);
@@ -271,7 +275,7 @@ export function conversationGraph(chat: Chat, showArchived = false, memory: Memo
   const ids = new Set(nodes.map(node => node.id));
   const groups = new Set(nodes.flatMap(node => node.group ? [node.group] : []));
   return { nodes, edges: edges.filter(edge => ids.has(edge.from) && ids.has(edge.to)),
-    groups: base.groups.filter(group => groups.has(group.label)), sections };
+    groups: base.groups.filter(group => groups.has(group.label)), sections, nextMessages };
 }
 
 export function graphBounds(nodes: Iterable<Pick<GraphNode, "x" | "y" | "width" | "height">>) {
