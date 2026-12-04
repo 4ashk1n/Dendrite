@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { setImmediate } from "node:timers/promises";
 import { test } from "node:test";
 import { forkBranch, lineage, mergeSnapshot, resolveMessages, visiblePages, resolveHistory, messagesAfterFork } from "../src/branches.ts";
+import { curveOnScreen, edgeOpacity, GraphEdgeViewport } from "../src/graph-edges.ts";
 import { ChatController } from "../src/controller.ts";
 import { makeAnchor, newChat, parseChat } from "../src/domain.ts";
 import type { Branch, Turn } from "../src/domain.ts";
@@ -424,4 +425,24 @@ test("continuations follow a moved reply and leave room for the whole next pair"
   assert.equal(placement.source.id, latest.assistant.id);
   assert.equal(placement.position.x, 510);
   assert.ok(placement.position.y >= 500 + nodeHeight + 12);
+});
+
+test("an edge that crosses the viewport remains discoverable with both endpoints outside", () => {
+  const chat = newChat();
+  const root = chat.branches[0];
+  const turn = addTurn(root, "Question", "Answer");
+  const graph = conversationGraph(chat);
+  const edge = graph.edges.find(item => item.to === turn.user.id)!;
+  const nodes = new Map(graph.nodes.map(node => [node.id, node]));
+  nodes.get(root.id)!.x = -900;
+  nodes.get(turn.user.id)!.x = 900;
+  const view = { left: -50, right: 50, top: -50, bottom: 150 };
+  assert.ok(new GraphEdgeViewport(graph.edges, nodes).query(view).includes(edge));
+  const first = { x: -100, y: 40 }, last = { x: 200, y: 40 };
+  assert.ok(curveOnScreen([first, last], 100, 80));
+  assert.equal(curveOnScreen([first, { x: -40, y: 40 }], 100, 80), false);
+  const near = edgeOpacity({ x: 0, y: 50 }, { x: 10, y: 70 }, view, 1, 0.82);
+  const far = edgeOpacity(first, last, view, 1, 0.82);
+  assert.ok(near > far);
+  assert.ok(edgeOpacity(first, last, view, 0.05, 0.82) > 0);
 });

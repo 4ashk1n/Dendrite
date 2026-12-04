@@ -11,6 +11,7 @@ import { ProviderError } from "./provider.ts";
 import { makeAnchor } from "./domain.ts";
 import type { Branch, Camera, ContextDocument, Message, Point } from "./domain.ts";
 import { runningBadge, updateRunTime } from "./generation-ui.ts";
+import { curveOnScreen, edgeOpacity, GraphEdgeViewport } from "./graph-edges.ts";
 import { GraphDetail } from "./graph-detail.ts";
 import { GraphComposer } from "./graph-composer.ts";
 import { GraphMinimap } from "./graph-minimap.ts";
@@ -75,6 +76,7 @@ export class GraphView extends ItemView {
   private frame?: number;
   private nodes = new Map<string, ConversationNode>();
   private index?: GraphViewport;
+  private edgeIndex?: GraphEdgeViewport;
   private links = new Map<string, ConversationEdge[]>();
   private visible: ConversationNode[] = [];
   private zoomLabel!: HTMLElement;
@@ -280,6 +282,7 @@ export class GraphView extends ItemView {
     this.summaryNotice = undefined;
     if (this.frame !== undefined) this.stage.doc.defaultView?.cancelAnimationFrame(this.frame);
     this.nodes.clear();
+    this.edgeIndex = undefined;
     this.links.clear();
     this.visible = [];
     this.frame = undefined;
@@ -319,6 +322,7 @@ export class GraphView extends ItemView {
     this.sectionColors = new Map(controller.chat.branches.map((branch, index) => [branch.id, index]));
     this.index = new GraphViewport(this.projection.nodes);
     this.nodes = new Map(this.projection.nodes.map(node => [node.id, node]));
+    this.edgeIndex = new GraphEdgeViewport(this.projection.edges, this.nodes);
     this.links.clear();
     for (const edge of this.projection.edges) {
       for (const id of [edge.from, edge.to]) {
@@ -1231,42 +1235,64 @@ export class GraphView extends ItemView {
         context.fillText(group.label, gx + 10, gy + 16, Math.max(1, gw - 20));
       }
     }
-    const drawn = new Set<string>();
     const coarse = scale < 0.27 && visible.size > 400;
     const cells = coarse ? new Set<number>() : undefined;
-    for (const [id] of visible) {
-      for (const edge of this.links.get(id) ?? []) {
-        if (drawn.has(edge.id) || (coarse && (edge.kind === "message" || edge.kind === "reply"))) continue;
-        drawn.add(edge.id);
-        const fromNode = this.nodes.get(edge.from), toNode = this.nodes.get(edge.to);
-        const from = visible.get(edge.from) ?? (fromNode && this.dragPosition(fromNode));
-        const to = visible.get(edge.to) ?? (toNode && this.dragPosition(toNode));
-        if (!from || !to || (future?.draftId === to.id && edge.kind === "message")) continue;
-        const target = future?.draftId === to.id ? future.to : to;
-        const curve = edgeCurve(from, target, detailed.has(from.id), target !== to || detailed.has(to.id), scale);
-        const screen = (p: Point) => ({ x: x + p.x * scale, y: y + p.y * scale });
-        const first = screen(curve.first), last = screen(curve.last), a = screen(curve.controlA), b = screen(curve.controlB);
-        const { normal } = curve;
-        context.strokeStyle = nodeColor(from);
-        const dimmed = this.contextReady && !isContextEdge(edge, this.contextSources);
-        context.globalAlpha = dimmed ? 0.19 : edge.detached ? 0.34 : 0.82;
-        const dash = edge.detached ? [2, 5] : edge.kind === "merge" || edge.kind === "document" || edge.kind === "memory-context"
-          ? (edge.path ? [9, 3] : [6, 4])
-          : edge.kind === "revision" || edge.kind === "memory-link" || edge.kind === "document-summary" ? [2, 3] : [];
-        context.setLineDash(dash);
-        context.beginPath();
-        context.moveTo(first.x, first.y);
-        context.bezierCurveTo(a.x, a.y, b.x, b.y, last.x, last.y);
-        context.stroke();
-        if (scale >= 0.45 && (target !== to || detailed.has(to.id))) {
-          const size = 4;
-          context.fillStyle = context.strokeStyle;
-          context.beginPath();
-          context.moveTo(last.x, last.y);
-          context.lineTo(last.x - normal.x * 2 * size - normal.y * size, last.y - normal.y * 2 * size + normal.x * size);
-          context.lineTo(last.x - normal.x * 2 * size + normal.y * size, last.y - normal.y * 2 * size - normal.x * size);
-          context.fill();
-        }
+    const overscan = 116;
+    const viewport = { left: panMargin, top: panMargin, right: width - panMargin, bottom: height - panMargin };
+    const clip = { left: (-overscan - x) / scale, top: (-overscan - y) / scale,
+      right: (width + overscan - x) / scale, bottom: (height + overscan - y) / scale };
+    const candidates = new Set(this.edgeIndex?.query(clip));
+    const drag = this.drag;
+    if (drag?.moved && !drag.wire) {
+      for (const id of drag.members ?? []) for (const edge of this.links.get(id) ?? []) candidates.add(edge);
+    }
+    if (future) for (const edge of this.links.get(future.draftId) ?? []) candidates.add(edge);
+    const screen = (p: Point) => ({ x: x + p.x * scale, y: y + p.y * scale });
+    const batches = new Map<string, { color: string; alpha: number; dash: number[]; lines: Path2D; heads?: Path2D }>();
+    for (const edge of candidates) {
+      const fromNode = this.nodes.get(edge.from), toNode = this.nodes.get(edge.to);
+      const from = visible.get(edge.from) ?? (fromNode && this.dragPosition(fromNode));
+      const to = visible.get(edge.to) ?? (toNode && this.dragPosition(toNode));
+      if (!from || !to || (future?.draftId === to.id && edge.kind === "message")) continue;
+      const target = future?.draftId === to.id ? future.to : to;
+      const fromCard = detailed.has(from.id), toCard = target !== to || detailed.has(to.id);
+      const curve = edgeCurve(from, target, fromCard, toCard, scale);
+      const first = screen(curve.first), last = screen(curve.last), a = screen(curve.controlA), b = screen(curve.controlB);
+      const { normal } = curve;
+      const markerGap = Math.hypot(last.x - first.x, last.y - first.y) * 0.25;
+      const sourceRadius = Math.min(markerGap, this.contextSources.has(from.id) || from.id === this.selectedId ? 8 : 5);
+      const targetRadius = Math.min(markerGap, this.contextSources.has(to.id) || to.id === this.selectedId ? 8 : 5);
+      if (!fromCard) { first.x += normal.x * sourceRadius; first.y += normal.y * sourceRadius; }
+      if (!toCard) { last.x -= normal.x * targetRadius; last.y -= normal.y * targetRadius; }
+      if (!curveOnScreen([first, last, a, b], width, height)) continue;
+      const color = nodeColor(from);
+      const emphasis = this.contextReady && !isContextEdge(edge, this.contextSources) ? 0.19 : edge.detached ? 0.34 : 0.82;
+      const alpha = edgeOpacity(first, last, viewport, scale, emphasis);
+      const dash = edge.detached ? [2, 5] : edge.kind === "merge" || edge.kind === "document" || edge.kind === "memory-context"
+        ? (edge.path ? [9, 3] : [6, 4])
+        : edge.kind === "revision" || edge.kind === "memory-link" || edge.kind === "document-summary" ? [2, 3] : [];
+      const key = color + ":" + alpha + ":" + dash.join(",");
+      let batch = batches.get(key);
+      if (!batch) { batch = { color, alpha, dash, lines: new Path2D() }; batches.set(key, batch); }
+      batch.lines.moveTo(first.x, first.y);
+      if (coarse) batch.lines.lineTo(last.x, last.y);
+      else batch.lines.bezierCurveTo(a.x, a.y, b.x, b.y, last.x, last.y);
+      if (!curveOnScreen([last], width, height)) continue;
+      const size = 1.15 + 2.85 * Math.min(1, scale / 0.45);
+      const heads = batch.heads ??= new Path2D();
+      heads.moveTo(last.x, last.y);
+      heads.lineTo(last.x - normal.x * 2 * size - normal.y * size, last.y - normal.y * 2 * size + normal.x * size);
+      heads.lineTo(last.x - normal.x * 2 * size + normal.y * size, last.y - normal.y * 2 * size - normal.x * size);
+      heads.closePath();
+    }
+    for (const batch of batches.values()) {
+      context.strokeStyle = batch.color;
+      context.globalAlpha = batch.alpha;
+      context.setLineDash(batch.dash);
+      context.stroke(batch.lines);
+      if (batch.heads) {
+        context.fillStyle = batch.color;
+        context.fill(batch.heads);
       }
     }
     context.globalAlpha = 1;
