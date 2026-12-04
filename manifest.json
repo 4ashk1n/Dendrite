@@ -1,9 +1,10 @@
 {
   "id": "dendrite",
   "name": "Dendrite",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "minAppVersion": "1.11.4",
   "description": "Branch chats, maintain Markdown knowledge, and inspect the context sent to your model.",
-  "author": "Dendrite contributors",
+  "author": "4ashk1n and Dendrite contributors",
+  "authorUrl": "https://github.com/4ashk1n",
   "isDesktopOnly": true
 }
