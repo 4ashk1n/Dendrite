@@ -42,8 +42,8 @@ export class GraphView extends ItemView {
   private composer?: GraphComposer;
   private detail?: GraphDetail;
   private detailObserver?: ResizeObserver;
-  private runTimer?: ReturnType<typeof setInterval>;
-  private contextTimer?: ReturnType<typeof setTimeout>;
+  private runTimer?: number;
+  private contextTimer?: number;
   private contextGeneration = 0;
   private contextEpoch = 0;
   private contextKey = "";
@@ -227,11 +227,11 @@ export class GraphView extends ItemView {
     this.intersection = new IntersectionObserver(([entry]) => {
       this.inViewport = entry.isIntersecting;
       if (this.inViewport) { this.update(); this.schedulePaint(); }
-      else { clearInterval(this.runTimer); this.runTimer = undefined; }
+      else { this.stage.win.clearInterval(this.runTimer); this.runTimer = undefined; }
     });
     this.intersection.observe(this.stage);
     this.stage.doc.addEventListener("visibilitychange", () => {
-      if (this.stage.doc.hidden) { clearInterval(this.runTimer); this.runTimer = undefined; }
+      if (this.stage.doc.hidden) { this.stage.win.clearInterval(this.runTimer); this.runTimer = undefined; }
       else { this.update(); this.schedulePaint(); }
     }, { signal });
     this.stage.addEventListener("click", event => {
@@ -273,7 +273,7 @@ export class GraphView extends ItemView {
     this.nodeEls.clear();
     this.closeComposer(false);
     this.closeDetail();
-    clearInterval(this.runTimer);
+    this.stage.win.clearInterval(this.runTimer);
     this.runTimer = undefined;
     this.editing = undefined;
     this.connection = undefined;
@@ -379,7 +379,8 @@ export class GraphView extends ItemView {
       this.stage.classList.add("is-document-drop");
     }, { signal });
     this.stage.addEventListener("dragleave", event => {
-      if (!(event.relatedTarget instanceof Node) || !this.stage.contains(event.relatedTarget)) {
+      const related = event.relatedTarget as Node | null;
+      if (!related?.instanceOf?.(Node) || !this.stage.contains(related)) {
         this.stage.classList.remove("is-document-drop");
       }
     }, { signal });
@@ -688,11 +689,11 @@ export class GraphView extends ItemView {
   private syncRunTimer() {
     const clock = this.inViewport && !this.stage.doc.hidden && this.stage.querySelector(".dendrite-run-time");
     if (!clock) {
-      clearInterval(this.runTimer);
+      this.stage.win.clearInterval(this.runTimer);
       this.runTimer = undefined;
       return;
     }
-    this.runTimer ??= setInterval(() => {
+    this.runTimer ??= this.stage.win.setInterval(() => {
       const elements = this.stage.querySelectorAll<HTMLElement>(".dendrite-run-time");
       if (!elements.length) { this.syncRunTimer(); return; }
       for (const element of elements) updateRunTime(element, Number(element.dataset.started));
@@ -1042,7 +1043,7 @@ export class GraphView extends ItemView {
   }
 
   private clearContextHighlight() {
-    clearTimeout(this.contextTimer);
+    this.stage.win.clearTimeout(this.contextTimer);
     this.contextGeneration++;
     this.contextKey = "";
     this.budgetBoundary = undefined;
@@ -1074,14 +1075,14 @@ export class GraphView extends ItemView {
       this.plugin.effort, this.plugin.codexPermission]);
     if (key === this.contextKey) return;
     this.contextKey = key;
-    clearTimeout(this.contextTimer);
+    this.stage.win.clearTimeout(this.contextTimer);
     const generation = ++this.contextGeneration;
-    this.contextTimer = setTimeout(() => {
+    this.contextTimer = this.stage.win.setTimeout(() => {
       if (!this.inViewport || this.stage.doc.hidden) { this.contextKey = ""; return; }
       void this.plugin.preview(branch, undefined, draft).then(({ graphSources, graphExcluded, graphOmitted, budgetBoundary, plan }) => {
         if (generation !== this.contextGeneration) return;
         this.contextReady = true;
-        this.contextSources = plan.overflow ? new Map() : graphSources;
+        this.contextSources = plan.overflow ? new Map<string, string>() : graphSources;
         this.contextExcluded = graphExcluded;
         this.contextOmitted = graphOmitted;
         this.budgetBoundary = budgetBoundary && { ...budgetBoundary, branch, draft };
@@ -1130,7 +1131,7 @@ export class GraphView extends ItemView {
     if (panning && raster && raster.width === width && raster.height === height && raster.scale === camera.scale) {
       const dx = camera.x - raster.x, dy = camera.y - raster.y;
       if (Math.abs(dx) <= panMargin && Math.abs(dy) <= panMargin) {
-        this.world.style.transform = `translate3d(${dx}px, ${dy}px, 0)`;
+        this.world.setCssStyles({ transform: `translate3d(${dx}px, ${dy}px, 0)` });
         this.panTranslated = true;
         this.minimap.move(camera, width, height);
         this.positionComposer();
@@ -1140,7 +1141,7 @@ export class GraphView extends ItemView {
       }
     }
     if (this.panTranslated) {
-      this.world.style.transform = "";
+      this.world.setCssStyles({ transform: "" });
       this.panTranslated = false;
     }
     this.paintCamera();

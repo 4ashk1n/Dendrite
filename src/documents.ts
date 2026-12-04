@@ -1,6 +1,6 @@
 import { lstat, open, realpath, writeFile } from "node:fs/promises";
 import { extname, join } from "node:path";
-import { contextDocumentPath, contextLimits, documentSourceId, inside } from "./context-types.ts";
+import { contextDocumentPath, contextLimits, documentSourceId, inside, isConfigurationPath } from "./context-types.ts";
 import type { ContextSettings } from "./context-types.ts";
 import type { ContextSource } from "./context.ts";
 import { binaryExtensions, docxText, pdfText } from "./document-extract.ts";
@@ -16,18 +16,18 @@ export class ContextDocuments {
   readonly folder: string;
   private readonly extracted = new Map<string, { stamp: string; text: Promise<string> }>();
 
-  constructor(private readonly base: string, folder: string, private readonly store: ChatStore) {
+  constructor(private readonly base: string, folder: string, private readonly store: ChatStore, private readonly configDir?: string) {
     this.folder = folder + "/Sources";
   }
 
   ensure() { return this.store.documentDirectory(); }
-  accepts(path: string) { return contextDocumentPath(path) && inside(path, this.folder); }
+  accepts(path: string) { return this.validPath(path) && inside(path, this.folder); }
 
   acceptsDocument(document: ContextDocument) {
     return this.accepts(document.path) || document.vaultNote === true && this.isVaultNote(document.path);
   }
 
-  isVaultNote(path: string) { return contextDocumentPath(path) && /\.md$/iu.test(path); }
+  isVaultNote(path: string) { return this.validPath(path) && /\.md$/iu.test(path); }
 
   async linkVaultNote(path: string) {
     if (!this.isVaultNote(path)) throw new Error("Expected a Markdown note");
@@ -36,7 +36,7 @@ export class ContextDocuments {
   }
 
   async addFromVault(path: string) {
-    if (!contextDocumentPath(path)) throw new Error("Unsupported context file");
+    if (!this.validPath(path)) throw new Error("Unsupported context file");
     if (this.accepts(path)) {
       await this.checkedPath(path);
       return path;
@@ -128,8 +128,12 @@ export class ContextDocuments {
     }
   }
 
+  private validPath(path: string) {
+    return contextDocumentPath(path) && !isConfigurationPath(path, this.configDir);
+  }
+
   private async checkedPath(path: string) {
-    if (!contextDocumentPath(path)) throw new Error("Invalid context path");
+    if (!this.validPath(path)) throw new Error("Invalid context path");
     let current = await realpath(this.base);
     const parts = path.split("/");
     for (const [index, part] of parts.entries()) {

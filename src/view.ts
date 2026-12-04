@@ -150,7 +150,7 @@ export class ChatView extends ItemView {
         if (!activation.includes(branch.id)) continue;
         const tab = this.stack.createDiv("dendrite-tab-row");
         const open = iconButton(tab, "git-branch", markdownLabel(branch.title), () => {
-          controller.activate(branch);
+          void controller.activate(branch);
           this.focusBranch(branch.id);
         }, { text: true, cls: "dendrite-stack-tab" });
         open.setAttribute("aria-current", controller.selected === branch ? "page" : "false");

@@ -95,7 +95,7 @@ export function renderModelSettings(parent: HTMLElement, plugin: Dendrite, signa
   });
   if (plugin.provider.id === "codex") {
     const field = section.createDiv("dendrite-request-field");
-    field.createEl("span", { text: t("permissionMode") });
+    field.createSpan({ text: t("permissionMode") });
     const options = [["read-only", "permissionRead", "eye"], ["workspace-write", "permissionWrite", "folder-pen"],
       ["project-write", "permissionProjectWrite", "folder-open"]] as const;
     const choose = menuButton(field, "shield", t("permissionMode"), () => options.map(([id, key, icon]) => ({

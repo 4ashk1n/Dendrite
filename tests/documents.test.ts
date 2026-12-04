@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -15,7 +15,7 @@ test("import copies existing text, never overwrites it, and bounds the context e
   const folder = await mkdtemp(join(tmpdir(), "dendrite-documents-"));
   try {
     const store = new ChatStore(folder, "Dendrite");
-    const documents = new ContextDocuments(folder, "Dendrite", store);
+    const documents = new ContextDocuments(folder, "Dendrite", store, "OtherConfig");
     await documents.ensure();
     await writeFile(join(folder, "Evidence.txt"), "Learn from these results");
     const path = await documents.addFromVault("Evidence.txt");
@@ -37,6 +37,12 @@ test("import copies existing text, never overwrites it, and bounds the context e
     await writeFile(join(folder, native), "Edited Markdown");
     assert.equal((await documents.sources([linked], defaultContext))[0].text, "Edited Markdown");
     await assert.rejects(documents.linkVaultNote("Evidence.txt"));
+    await mkdir(join(folder, "OtherConfig"));
+    await writeFile(join(folder, "OtherConfig", "Settings.md"), "Private configuration note");
+    await assert.rejects(documents.linkVaultNote("OtherConfig/Settings.md"));
+    await assert.rejects(documents.addFromVault("OtherConfig/Settings.md"));
+    const settings = { ...entry, path: "OtherConfig/Settings.md", vaultNote: true as const };
+    assert.equal((await documents.sources([settings], defaultContext))[0].text, undefined);
     const refused = await documents.sources([{ ...entry, path: "Evidence.txt" }], defaultContext);
     assert.equal(refused[0].text, undefined);
   } finally {

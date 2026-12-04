@@ -110,7 +110,7 @@ export class UsageBar extends Component {
     details.empty();
     const title = t("quotaBalance");
     details.createEl("strong", { text: title });
-    details.createEl("div");
+    details.createDiv();
     const labels: string[] = [];
     for (const window of windows) {
       const percent = window.percent;

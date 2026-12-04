@@ -18,7 +18,10 @@ export async function collectDraft(provider: Provider, request: Request, signal:
   let iterator: AsyncIterator<StreamEvent> | undefined;
   let abort!: () => void;
   const cancelled = new Promise<never>((_, reject) => {
-    abort = () => reject(signal.reason);
+    abort = () => {
+    const reason: unknown = signal.reason;
+    reject(reason instanceof Error ? reason : new DOMException("Operation aborted", "AbortError"));
+  };
     signal.addEventListener("abort", abort, { once: true });
   });
   try {

@@ -122,7 +122,7 @@ export default class Dendrite extends Plugin {
         return [{ id, name: name.trim().slice(0, 80) }];
       });
     }
-    const active = this.app.loadLocalStorage("dendrite-space");
+    const active: unknown = this.app.loadLocalStorage("dendrite-space");
     this.activeSpace = this.spaces.find(space => space.id === active)?.id;
     if (typeof concurrency === "number" && Number.isInteger(concurrency) && concurrency >= 1 && concurrency <= 8) {
       this.concurrency = concurrency;
@@ -134,7 +134,7 @@ export default class Dendrite extends Plugin {
       try { this.externalConfig = externalConnection(endpoint, externalModel); } catch { /* Invalid saved endpoint. */ }
     }
     this.auth = new ChatGptAuth({
-      get: key => this.app.loadLocalStorage("dendrite-" + key),
+      get: (key): unknown => this.app.loadLocalStorage("dendrite-" + key),
       set: (key, value) => this.app.saveLocalStorage("dendrite-" + key, value),
     }, url => shell.openExternal(url), undefined, localSessionStore(), () => new Notice(t("chatSessionStorageFailed")),
     { invalid: t("authCallbackInvalid"), done: t("authCallbackReturn") });
@@ -175,7 +175,7 @@ export default class Dendrite extends Plugin {
     }
     this.notify();
     if (this.unloaded) return;
-    const preferred = this.app.loadLocalStorage("dendrite-provider");
+    const preferred: unknown = this.app.loadLocalStorage("dendrite-provider");
     if (preferred === "chatgpt") {
       this.using = this.live;
       this.liveSelected = true;
@@ -189,9 +189,9 @@ export default class Dendrite extends Plugin {
     if (!(adapter instanceof FileSystemAdapter)) throw new Error("Desktop vault required");
     const base = adapter.getBasePath();
     const folder = id ? this.rootFolder + "/Spaces/" + id : this.rootFolder;
-    const store = new ChatStore(base, folder);
+    const store = new ChatStore(base, folder, this.app.vault.configDir);
     const chat = await store.load();
-    return { store, chat, documents: new ContextDocuments(base, folder, store),
+    return { store, chat, documents: new ContextDocuments(base, folder, store, this.app.vault.configDir),
       memory: new MemoryVault(this.app, base, folder, this.rootFolder, id) };
   }
 
@@ -877,7 +877,7 @@ export default class Dendrite extends Plugin {
       return;
     }
     try {
-      folderParts(folder);
+      folderParts(folder, this.app.vault.configDir);
     } catch {
       new Notice(t("folderInvalid"));
       return;
@@ -948,7 +948,7 @@ class ExternalDialog extends Modal {
     model.value = this.plugin.externalConfig?.model ?? "";
     const key = form.createEl("label", { text: t("externalKey") }).createEl("input", { attr: { type: "password", autocomplete: "off" } });
     form.createEl("small", { text: t("externalApiHint") });
-    const status = form.createEl("span", { attr: { role: "status" } });
+    const status = form.createSpan({ attr: { role: "status" } });
     const submit = form.createEl("button", { text: t("externalApi"), attr: { type: "submit" } });
     form.addEventListener("submit", event => {
       event.preventDefault();

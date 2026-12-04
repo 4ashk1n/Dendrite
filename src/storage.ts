@@ -3,13 +3,14 @@ import { lstat, mkdir, open, readFile, realpath, rename, unlink } from "node:fs/
 import { join } from "node:path";
 import { newChat, parseChat, record } from "./domain.ts";
 import type { Chat } from "./domain.ts";
+import { isConfigurationPath } from "./context-types.ts";
 
-export function folderParts(folder: string): string[] {
-  const parts = folder.trim().split("/");
-  if (parts.some(part => !part.trim() || part !== part.trim() || /[<>:"|?*\\]/u.test(part)
+export function folderParts(folder: string, configDir?: string): string[] {
+  const path = folder.trim();
+  const parts = path.split("/");
+  if (isConfigurationPath(path, configDir) || parts.some(part => !part.trim() || part !== part.trim() || /[<>:"|?*\\]/u.test(part)
     || [...part].some(char => char.charCodeAt(0) < 32) || /[. ]$/u.test(part)
-    || /^(con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|$)/iu.test(part)
-    || part.toLowerCase() === ".obsidian")) {
+    || /^(con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|$)/iu.test(part))) {
     throw new Error("Invalid storage folder");
   }
   return parts;
@@ -27,8 +28,8 @@ export class ChatStore {
   private pending: Promise<void> = Promise.resolve();
   private readonly parts: string[];
 
-  constructor(private readonly vault: string, folder: string) {
-    this.parts = folderParts(folder);
+  constructor(private readonly vault: string, folder: string, private readonly configDir?: string) {
+    this.parts = folderParts(folder, configDir);
   }
 
   private async directory(create: boolean): Promise<string | undefined> {
@@ -59,7 +60,7 @@ export class ChatStore {
   documentDirectory() { return this.subdirectory("Sources"); }
 
   private async subdirectory(name: "Agent" | "Sources"): Promise<string> {
-    const nested = new ChatStore(this.vault, [...this.parts, name].join("/"));
+    const nested = new ChatStore(this.vault, [...this.parts, name].join("/"), this.configDir);
     const path = await nested.directory(true);
     if (!path) throw new Error("Missing storage subdirectory");
     return path;

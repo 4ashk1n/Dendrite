@@ -51,7 +51,7 @@ export class Transcript extends Component {
   private renderedMerges = 0;
   private controls = "";
   private pendingMarkdown = 0;
-  private runTimer?: ReturnType<typeof setInterval>;
+  private runTimer?: number;
   private restoring = true;
   private autoFollow = true;
   private closed = false;
@@ -145,7 +145,7 @@ export class Transcript extends Component {
   }
 
   onunload() {
-    clearInterval(this.runTimer);
+    this.el.win.clearInterval(this.runTimer);
     this.runTimer = undefined;
     if (!this.restoring) this.captureScroll();
     this.closed = true;
@@ -354,9 +354,9 @@ export class Transcript extends Component {
         row.status.empty();
         runningBadge(row.status, assistant);
       }
-      this.runTimer ??= setInterval(() => {
+      this.runTimer ??= this.el.win.setInterval(() => {
         const clocks = this.el.querySelectorAll<HTMLElement>(".dendrite-run-time");
-        if (!clocks.length) { clearInterval(this.runTimer); this.runTimer = undefined; }
+        if (!clocks.length) { this.el.win.clearInterval(this.runTimer); this.runTimer = undefined; }
         else for (const element of clocks) updateRunTime(element, Number(element.dataset.started));
       }, 250);
     } else if (row.status.textContent !== status || row.status.childElementCount) row.status.setText(status);

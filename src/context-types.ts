@@ -17,11 +17,19 @@ export const defaultContext: Readonly<ContextSettings> = {
 
 export const contextLimits = { budget: 262_144, folders: 8, pins: 20, noteBytes: 32_768, candidates: 300, retrieved: 5 };
 
+export function isConfigurationPath(path: string, configDir?: string): boolean {
+  const candidate = path.toLowerCase();
+  // An old configuration folder can remain in a vault after its active location changes.
+  if (candidate.split("/").includes(".obsidian")) return true;
+  const config = configDir?.toLowerCase();
+  return !!config && (candidate === config || candidate.startsWith(config + "/"));
+}
+
 export function scopedPath(path: string): boolean {
-  if (!path || path.length > 1024 || path !== path.trim()) return false;
+  if (!path || path.length > 1024 || path !== path.trim() || isConfigurationPath(path)) return false;
   return path.split("/").every(part => !!part && part.trim() === part && !/[. ]$/u.test(part)
     && !/[\\<>:*?"|]/u.test(part) && ![...part].some(char => char.charCodeAt(0) < 32)
-    && ![".obsidian", ".git", ".trash"].includes(part.toLowerCase()));
+    && ![".git", ".trash"].includes(part.toLowerCase()));
 }
 
 export function inside(path: string, folder: string): boolean {

@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import * as controllerTimers from "node:timers";
 import { forkBranch, mergeSnapshot, resolveMessages } from "./branches.ts";
 import { contextDocumentPath, defaultContext, contextLimits, documentSourceId, inside, maxDocuments, scopedPath } from "./context-types.ts";
 import type { ContextSettings, Summary } from "./context-types.ts";
@@ -18,7 +19,7 @@ export const validGenerationMinutes = (value: unknown): value is number =>
 export class ChatController {
   private listeners = new Set<() => void>();
   private readonly active = new Map<string, { abort: AbortController; done: Promise<void> }>();
-  private pendingSave?: ReturnType<typeof setTimeout>;
+  private pendingSave?: ReturnType<typeof controllerTimers.setTimeout>;
   private lastWrite?: Promise<void>;
   private disposed = false;
   saveFailed = false;
@@ -171,7 +172,7 @@ export class ChatController {
     if (this.disposed) throw new Error("Chat controller closed");
     const branch = forkBranch(this.chat, parent, messageId, options);
     this.graphVersion++;
-    this.activate(branch);
+    void this.activate(branch);
     return branch;
   }
 
@@ -196,7 +197,7 @@ export class ChatController {
       this.chat.ui.activation = activation;
     }
     this.graphChanged();
-    if (!archived) this.activate(branch);
+    if (!archived) void this.activate(branch);
   }
 
   merge(target: Branch, source: Branch, messageId: string, snapshot: string, mode?: "path", nextTurn = false) {
@@ -205,7 +206,7 @@ export class ChatController {
     return merge;
   }
 
-  setContextLink(branch: Branch, link: "parent" | string, attached: boolean) {
+  setContextLink(branch: Branch, link: string, attached: boolean) {
     if (this.disposed || branch.archived || !this.chat.branches.includes(branch)) return;
     if (link === "parent") {
       if (!branch.parentId) return;
@@ -333,11 +334,11 @@ export class ChatController {
   }
 
   private scheduleSave() {
-    this.pendingSave ??= setTimeout(() => { void this.flush(); }, 200);
+    this.pendingSave ??= controllerTimers.setTimeout(() => { void this.flush(); }, 200);
   }
 
   async flush(): Promise<boolean> {
-    clearTimeout(this.pendingSave);
+    controllerTimers.clearTimeout(this.pendingSave);
     this.pendingSave = undefined;
     try {
       const write = this.lastWrite = this.store.save(this.chat);
@@ -401,14 +402,14 @@ export class ChatController {
     let memory: MemorySuggestion | undefined;
     let iterator: AsyncIterator<StreamEvent> | undefined;
     const timeoutMs = this.timeoutMs;
-    let timeout: ReturnType<typeof setTimeout> | undefined;
+    let timeout: ReturnType<typeof controllerTimers.setTimeout> | undefined;
     let abort: (() => void) | undefined;
     try {
       if (!(await this.flush())) throw new ProviderError("storageWrite");
       active.signal.throwIfAborted();
-      if (timeoutMs > 0) timeout = setTimeout(() => active.abort("timeout"), timeoutMs);
+      if (timeoutMs > 0) timeout = controllerTimers.setTimeout(() => active.abort("timeout"), timeoutMs);
       const aborted = new Promise<never>((_, reject) => {
-        abort = () => reject(active.signal.reason);
+        abort = () => reject(new DOMException("Generation aborted", "AbortError"));
         active.signal.addEventListener("abort", abort, { once: true });
       });
       answer.usageAttempt = { dispatched: true, estimate: { input: estimateInput(request) } };
@@ -434,7 +435,7 @@ export class ChatController {
         this.notify();
       }
     } catch (error) {
-      const reason = active.signal.reason;
+      const reason: unknown = active.signal.reason;
       if (reason === "cancelled" || reason === "interrupted") {
         answer.status = reason;
       } else {
@@ -443,7 +444,7 @@ export class ChatController {
         answer.error = code;
       }
     } finally {
-      clearTimeout(timeout);
+      controllerTimers.clearTimeout(timeout);
       if (abort) active.signal.removeEventListener("abort", abort);
       active.abort();
       if (iterator?.return) void Promise.resolve().then(() => iterator?.return?.()).catch(() => undefined);

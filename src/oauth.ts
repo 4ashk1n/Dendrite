@@ -58,7 +58,7 @@ function openCallback(
       res.end(messages.done);
       finish(params.has("error") || !code ? new ProviderError("consent") : undefined, code, client);
     });
-    function finish(error?: unknown, code?: string | null, client?: string | null) {
+    function finish(error?: Error, code?: string | null, client?: string | null) {
       if (finished) return;
       finished = true;
       signal.removeEventListener("abort", onAbort);
@@ -242,7 +242,7 @@ export class ChatGptAuth {
           code_challenge: createHash("sha256").update(verifier).digest("base64url"),
         });
         if (!previous) params.set("agent_name_hint", "Dendrite");
-        return this.openBrowser(authorize + "?" + params);
+        return this.openBrowser(authorize + "?" + params.toString());
       }, this.callbackMessages);
       const client = callback.client ?? previous?.client;
       if (!client || !clientPattern.test(client) || (previous && client !== previous.client)) {

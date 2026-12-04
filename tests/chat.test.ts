@@ -141,13 +141,15 @@ test("rejects schema and duplicate IDs, preserves corrupt history, and recovers 
 
 test("validates folder paths and refuses a linked history directory", async t => {
   for (const invalid of ["../other", "/absolute", "A/../B", "C:\\Vault", ".obsidian/plug", "NUL", "A//B"]) {
-    assert.throws(() => folderParts(invalid), /folder/u);
+    assert.throws(() => folderParts(invalid, ".obsidian"), /folder/u);
   }
   const vault = await mkdtemp(join(tmpdir(), "dendrite-"));
   t.after(() => rm(vault, { recursive: true, force: true }));
   const other = join(vault, "other");
   await mkdir(other);
   await symlink(other, join(vault, "linked"), "junction");
+  assert.throws(() => new ChatStore(vault, "Settings/Profile/History", "settings/profile"), /folder/u);
+  assert.throws(() => new ChatStore(vault, ".obsidian/History", "settings/profile"), /folder/u);
   const store = new ChatStore(vault, "linked");
   await assert.rejects(store.load(), /Unsafe/u);
   await assert.rejects(store.save(newChat()), /Unsafe/u);

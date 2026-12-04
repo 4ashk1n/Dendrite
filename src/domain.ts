@@ -194,7 +194,7 @@ export function parseChat(raw: string): Chat {
         || (reply.usageAttempt !== undefined && !validUsageAttempt(reply.usageAttempt))) throw new Error("Invalid message schema");
     }
   }
-  const result = { schemaVersion: 2, conversation, branches, ui } as Chat;
+  const result = { schemaVersion: 2, conversation, branches: branches as Branch[], ui } as Chat;
   if (legacy) {
     const { id, title, turns, draft, merges, archived } = result.branches[0];
     result.branches[0] = { id, title, turns, draft, merges, archived };

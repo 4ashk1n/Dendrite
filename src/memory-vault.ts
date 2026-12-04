@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { getFrontMatterInfo, parseYaml, stringifyYaml, TFile } from "obsidian";
 import type { App } from "obsidian";
 import type { ContextSource } from "./context.ts";
-import { contextLimits, inside, scopedPath } from "./context-types.ts";
+import { contextLimits, inside, scopedPath, isConfigurationPath } from "./context-types.ts";
 import type { ContextSettings } from "./context-types.ts";
 import { record } from "./domain.ts";
 import { allowedMemoryTags, approvedFolders, findConcepts, memoryHeader, memoryTags, movedPath, newMemory,
@@ -323,7 +323,7 @@ export class MemoryVault {
   }
 
   private async checkPath(path: string, directory: boolean): Promise<number> {
-    if (!scopedPath(path)) throw new Error("Invalid note path");
+    if (!scopedPath(path) || isConfigurationPath(path, this.app.vault.configDir)) throw new Error("Invalid note path");
     let full = await realpath(this.base);
     const parts = path.split("/");
     let size = 0;
